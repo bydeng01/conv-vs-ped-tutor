@@ -1,13 +1,7 @@
-"""Run the confirmatory inferential analysis (paper-plan.md §10) over a compute_metrics output
-dir. Consumes the conversation summaries that compute_metrics already wrote
-(per_replicate.csv, per_session.csv, per_turn.csv with the judge's helpfulness filled);
-writes inference.json and prints the J1 / J2 / accuracy / cost-normalized verdicts.
+"""Compute the preregistered J1 and J2 tests, accuracy and cost sensitivity.
 
-Runs the pre-registered tests on existing metric tables (paper-plan.md §10–11).
-
-Usage:
-  # after: python analysis/compute_metrics.py logs/conf-s0-* --out results/confirmatory --judge-helpfulness
-  python analysis/run_inference.py results/confirmatory
+Run python analysis/run_inference.py results/confirmatory to read the three
+metric tables and write inference.json in the same directory.
 """
 from __future__ import annotations
 
@@ -197,11 +191,9 @@ def main():
                                         freeze_commit, base),
               "verdict": verdict,
               "j1": j1, "j2": j2, "accuracy": acc, "cost_normalized": cost,
-              "note": "Frozen §10 plan, run post-hoc. Two-sided Wilcoxon, paired by "
-                      "replicate id (unit = conversation). J2 = crossed replicate+problem "
-                      "mixed-effects models, with a conversation-clustered signed-rank as "
-                      "a robustness check. Reported regardless of outcome (§11); nothing "
-                      "tuned, dropped, or re-spec'd."}
+              "note": "J1 uses two-sided Wilcoxon signed-rank tests paired by replicate. "
+                      "J2 uses crossed replicate and problem effects, with a "
+                      "conversation-clustered signed-rank test for sensitivity."}
     (d / "inference.json").write_text(_scrub_paths(json.dumps(report, indent=2, default=str)))
 
     # ----- console -----
@@ -258,7 +250,7 @@ def main():
                   f"p={_fmt_p(r['p_two_sided'])} | {'SIG' if r['significant_in_predicted_direction'] else 'n.s.'}"
                   f" | flips_vs_raw={r['flips_under_normalization']}")
 
-    print("\n=== Preregistered tests (§11) ===")
+    print("\n=== Preregistered claims (§11) ===")
     for v in verdict:
         if v["p"] is None:
             pstr = ""

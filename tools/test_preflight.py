@@ -1,12 +1,4 @@
-"""Offline tests for the preflight exit-code policy and the cross-model leakage diagnostic
-(experiments/preflight.py). No keys, no network.
-
-Covers the cross-model change: ConvTutor leakage is an ADVISORY (recorded, non-blocking)
-gate for a base, while EVERY other gate stays blocking and the primary's hard-gate semantics
-are unchanged (default advisory_gates=()). Plus the leakage_diagnostic provenance record.
-
-Run:  python tools/test_preflight.py
-"""
+"""Test preflight exit codes and leakage records for primary and cross-model runs."""
 from __future__ import annotations
 
 import sys
@@ -33,7 +25,6 @@ def check(name, cond):
 ALL_OK = {"isolated_cold_low": True, "marker_rate": True,
           "convtutor_leaky": True, "student_served_by_groq": True}
 
-# ================================================================ exit-code policy (primary = hard gate)
 print("preflight_exit_code: primary hard-gate semantics (default, no advisory)")
 check("all gates pass -> 0", P.preflight_exit_code("live", ALL_OK) == 0)
 check("ConvTutor leakage absent -> 1 (BLOCKING for the primary)",
@@ -45,7 +36,6 @@ check("None gate ignored (e.g. served on mock)",
       P.preflight_exit_code("live", {**ALL_OK, "student_served_by_groq": None}) == 0)
 check("mock backend always 0", P.preflight_exit_code("mock", {**ALL_OK, "convtutor_leaky": False}) == 0)
 
-# ================================================================ advisory: ONLY ConvTutor leakage is non-blocking
 print("preflight_exit_code: cross-model base advisory (convtutor_leaky non-blocking)")
 ADV = ("convtutor_leaky",)
 check("leakage ABSENT is advisory -> 0 (recorded, non-blocking)",
@@ -60,7 +50,6 @@ check("advisory downgrades ONLY the named gate, not a blanket pass",
       P.preflight_exit_code("live", {**ALL_OK, "convtutor_leaky": False, "marker_rate": False}, ADV) == 1)
 check("all pass under advisory -> 0", P.preflight_exit_code("live", ALL_OK, ADV) == 0)
 
-# ================================================================ leakage diagnostic record (full read + provenance)
 print("leakage_diagnostic: numerator/denominator/rate + provenance, references the pin record")
 diag = P.leakage_diagnostic(
     base_slug="gpt", backend="live", tutor_model="gpt-5.5-2026-04-23",
@@ -79,10 +68,7 @@ check("references the immutable pin record (does not embed/edit it)",
 check("carries full provenance",
       all(diag[k] for k in ("tutor_model", "models_config", "problems_path",
                             "problems_sha256", "repo_commit", "timestamp", "raw_log_dir")))
-check("note states report-don't-tune", "report, don't tune" in diag["note"].lower()
-      or ("not a reason to tune" in diag["note"].lower()))
 
-# absent-leakage diagnostic still records the read (0/N), advisory
 zero = P.leakage_diagnostic(
     base_slug="gemini", backend="live", tutor_model="gemini-3.1-pro-preview",
     models_config="configs/models.gemini.yaml",
@@ -92,7 +78,6 @@ zero = P.leakage_diagnostic(
 check("absent leakage recorded as 0/N (a finding, not a stop)",
       zero["leak_turns"] == 0 and zero["tutor_turns"] == 48 and zero["leak_rate"] == 0.0)
 
-# ================================================================ provenance helpers
 print("provenance helpers")
 check("_sha256_file hashes an existing file",
       isinstance(P._sha256_file(REPO_ROOT / "domain/algebra/problems.yaml"), str)

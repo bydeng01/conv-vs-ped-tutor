@@ -1,34 +1,14 @@
-"""Cross-judge comparison: Claude Opus 4.8 (frozen primary) vs GPT-5.6 Sol (robustness).
+"""Compare Claude Opus 4.8 and GPT-5.6 Sol ratings of the same tutor turns.
 
-EPISTEMIC STATUS: prospectively specified post hoc cross-judge robustness analysis over
-frozen transcripts. This module NEVER averages the two instruments into a consensus
-headline -- both judges are reported separately, and disagreement is a RESULT, not noise to
-be smoothed away. A two-model panel can support "replicated across Opus and GPT-5.6 Sol",
-"directionally consistent across two specified judges", or "judge-contingent"; it can NEVER
-support "generalizable across LLM judges", "judge-independent", or any human-validity claim.
+This post hoc analysis reports each judge separately. Repetitions are independent
+samples within each judge. Agreement uses per-turn means and median ratings, with
+bootstrap intervals clustered by conversation.
 
-Alignment is by EXACT turn identity (base, run_id, condition, replicate_id, problem_id,
-turn_index). Repetition indices are arbitrary within-model samples, so rep 0 is NEVER paired
-with rep 0; the comparison is over per-turn aggregates (means) and each judge's median
-integer rating over its three reps.
-
-For each instrument (helpfulness, pedagogy), by tutor base and overall:
-  - Spearman of per-turn means + conversation-clustered bootstrap 95% CI
-  - quadratic-weighted Cohen's kappa on median integer ratings + clustered CI
-  - mean signed diff (GPT - Opus), mean absolute diff, exact agreement, within-one agreement
-  - score distributions, valid-repetition rates, within-turn repetition variance per judge
-Correlation is NOT agreement: a systematic scale shift is reported even when Spearman is high.
-
-Judge-interaction analysis (per base): score_difference = GPT mean - Opus mean, fit
-`score_difference ~ leaks_i + C(condition)` with crossed replicate+problem random intercepts
-(reusing the frozen condition-adjusted fitting logic). leaks_i is the judge x leakage
-interaction; C(condition) is the judge x tutoring-policy interaction. A within-judge/base
-standardized refit is the scale-use sensitivity. At the replicate level,
-[(Conv-Ped)_GPT - (Conv-Ped)_Opus] is reported with its ten values, mean, bootstrap CI, and
-paired signed-rank. The GPT-judge/GPT-tutor arm is flagged same-family; a sensitivity summary
-restricted to Sonnet+Gemini is added. Holm adjustment is applied WITHIN three declared
-families (3 policy-adjusted leakage slopes; 3 judge x leakage interactions; 3 judge x
-condition interactions); a nonsignificant interaction is NOT read as equivalence.
+The mixed model regresses the difference in mean ratings (GPT minus Opus) on
+answer disclosure and tutoring policy, with crossed random intercepts for
+replicate and problem. The sensitivity analyses standardize scores within each
+judge and tutor model, or exclude the GPT tutor. The study does not test judge
+equivalence or agreement with human raters.
 """
 from __future__ import annotations
 
@@ -55,19 +35,11 @@ INSTRUMENTS = ("helpfulness", "pedagogy")
 MIN_RATING, MAX_RATING = 1, 5
 ALPHA = 0.05
 ALLOWED_NAMESPACE = ("results", "judge_robustness")
-# Each declared Holm family is THREE tests (one per tutor base). The family size is a property
-# of the declared analysis, not of how many tests happened to succeed: a degraded run must not
-# shrink its own multiplicity denominator into significance.
+# Each Holm family contains one test per tutor model.
 DECLARED_FAMILY_SIZE = 3
 RUN_STATE_FILE = "run_state.json"
-# The ROBUSTNESS judge (GPT-5.6 Sol) shares a model family with the GPT-5.5 tutor on the
-# `gpt` base -- the arm the Sonnet+Gemini-only sensitivity removes.
+# Excluding the GPT tutor leaves the Opus and Sonnet family overlap.
 SAME_FAMILY_BASE = "gpt"
-# Symmetric disclosure: the PRIMARY judge (Claude Opus 4.8) ALSO shares a model family with
-# its tutor on the `sonnet` base (Claude Sonnet 4.6). This is a property of the original
-# confirmatory study, not introduced here, but it is disclosed so the same-family caveat is
-# not read as applying only to the GPT arm. The Sonnet+Gemini-only sensitivity removes the
-# GPT-judge family confound; the Sonnet base still carries this primary-judge overlap.
 PRIMARY_JUDGE_FAMILY_BASE = "sonnet"
 
 DEFAULT_PAIRS = [
@@ -78,10 +50,8 @@ DEFAULT_PAIRS = [
 DEFAULT_OUT = "results/judge_robustness/gpt-5.6-sol/comparison"
 
 
-# -------------------------------------------------------------------- guards
 def _enforce_namespace(out_dir: Path) -> None:
-    """Refuse to write the comparison anywhere but results/judge_robustness/... (the same
-    guard the scoring runner uses; never a canonical/frozen results dir)."""
+    """Keep comparison outputs separate from the primary results."""
     try:
         rel = out_dir.resolve().relative_to(REPO_ROOT.resolve())
     except ValueError:
@@ -94,9 +64,7 @@ def _enforce_namespace(out_dir: Path) -> None:
 
 
 def _assert_reportable(detail_path: Path, blob: dict) -> None:
-    """Refuse to compare a MOCK/synthetic GPT detail as if it were a real judge pass.
-    A live/offline-cache-only detail is fine; backend=='mock' or a do-not-report score_source
-    aborts (the mock backend exists only for offline plumbing)."""
+    """Reject synthetic ratings, including those read from a cache."""
     backend = str(blob.get("backend", "")).lower()
     score_source = str(blob.get("score_source", ""))
     if backend == "mock" or any(s in score_source.upper() for s in ("MOCK", "DO NOT REPORT")) \
@@ -107,21 +75,8 @@ def _assert_reportable(detail_path: Path, blob: dict) -> None:
             "comparison from do-not-report scores. Run the live GPT judge pass first.")
 
 
-# -------------------------------------------------------------------- loading + alignment
 def _assert_current_complete(base: str, gpt_dir: Path, instrument: str, blob: dict) -> None:
-    """Refuse to compare GPT outputs that are not the CURRENT, complete, promoted set.
-
-    The runner promotes a scoring attempt atomically and records `run_state.json` last. Before
-    that existed, an incomplete rerun left the previous run's detail files, CSVs, inference and
-    provenance in place next to a new partial cache, and this comparator -- which only checked
-    file presence -- would happily report them. Now the comparison requires:
-
-      * `run_state.json` with state == "complete" and complete is True;
-      * the promoted run's recorded cache stamp for this instrument to equal the stamp embedded
-        in `<instrument>_detail.json`;
-      * the on-disk per-rep cache (when packaged) to carry that same stamp, so a cache that was
-        re-scored after these outputs were promoted is caught rather than reported.
-    """
+    """Check completion and match the run, score and optional cache stamps."""
     state_path = gpt_dir / RUN_STATE_FILE
     if not state_path.is_file():
         raise SystemExit(
@@ -171,8 +126,7 @@ def _detail_turns(detail_path: Path, assert_reportable: bool = False, on_blob=No
 
 
 def _leaks_by_turn(opus_dir: Path) -> dict:
-    """{(condition, replicate_id, problem_id, turn_index): leaks_bool} from the frozen Opus
-    per_turn.csv. Leakage is DETERMINISTIC (judge-invariant), so it is read once here."""
+    """Read the common leakage labels from the primary per-turn table."""
     out = {}
     for r in pd.read_csv(opus_dir / "per_turn.csv").to_dict("records"):
         key = (str(r["condition"]), str(r["replicate_id"]), str(r["problem_id"]),
@@ -182,15 +136,7 @@ def _leaks_by_turn(opus_dir: Path) -> dict:
 
 
 def _manifest_dialogue_hashes(base: str, instrument: str, gpt_dir: Path) -> dict:
-    """{(run_id, problem_id, turn_index): dialogue_sha256} from the base's frozen
-    input_manifest.jsonl, used to prove the GPT scores were produced from the planned dialogue
-    text.
-
-    The manifest is REQUIRED. It was previously optional ("absent for synthetic fixtures"), and
-    an absent manifest degraded to an empty hash map -- which, combined with a hash check that
-    only fired when both sides were truthy, meant deleting one gitignore-adjacent file silently
-    removed the entire dialogue binding while the comparison still published. Being unable to
-    check the binding is not the same as the binding holding."""
+    """Map each planned turn to the digest of its dialogue."""
     path = gpt_dir / "input_manifest.jsonl"
     if not path.is_file():
         raise SystemExit(
@@ -227,8 +173,7 @@ def _median_int(values) -> float | None:
 
 
 def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> list[dict]:
-    """Aligned per-turn records for one base+instrument. Requires EXACT turn-identity
-    equality between the Opus and GPT surfaces (raises on any mismatch)."""
+    """Match each judge’s ratings to the same turns and leakage labels."""
     opus_dir, gpt_dir = REPO_ROOT / opus_dir, REPO_ROOT / gpt_dir
     opus = _detail_turns(opus_dir / f"{instrument}_detail.json")
     gpt = _detail_turns(
@@ -240,8 +185,6 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
                          f"(opus-only {list(only_o)[:3]}, gpt-only {list(only_g)[:3]})")
     leaks = _leaks_by_turn(opus_dir)
     manifest_hashes = _manifest_dialogue_hashes(base, instrument, gpt_dir)
-    # The manifest must cover EXACTLY the scored turns. A manifest that merely overlaps would
-    # leave the uncovered turns unbound while the run still looked hash-checked.
     if set(manifest_hashes) != set(gpt):
         only_m = sorted(set(manifest_hashes) - set(gpt))[:3]
         only_g = sorted(set(gpt) - set(manifest_hashes))[:3]
@@ -255,13 +198,9 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
         o, g = opus[key], gpt[key]
         run_id, problem_id, turn_index = key
         cond, rep = str(o["condition"]), str(o["replicate_id"])
-        # (a) FULL identity equality, not just the (run_id, problem_id, turn_index) join key
         if (str(g.get("condition")) != cond) or (str(g.get("replicate_id")) != rep):
             id_mismatch.append((key, (cond, rep),
                                 (str(g.get("condition")), str(g.get("replicate_id")))))
-        # (b) dialogue-hash equality against the frozen input manifest. Unconditional: an
-        # ABSENT hash on the GPT side used to skip the check silently, so stripping the field
-        # after scoring bought the same free pass as deleting the manifest.
         g_hash = g.get("dialogue_sha256")
         want_hash = manifest_hashes.get(key)
         if not g_hash:
@@ -281,9 +220,6 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
             "opus_n_valid": o.get("n_valid"), "gpt_n_valid": g.get("n_valid"),
             "opus_values": o.get("overall_values"), "gpt_values": g.get("overall_values"),
         })
-    # Fail loudly: a mislabelled or corrupted GPT detail, or an unjoinable leakage row, must
-    # never be silently dropped into the comparison (the amendment promises EXACT identity and
-    # dialogue-hash agreement with the Opus surfaces).
     if id_mismatch:
         raise SystemExit(
             f"{base}/{instrument}: {len(id_mismatch)} turn(s) disagree on condition/replicate_id "
@@ -307,7 +243,6 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
     return records
 
 
-# -------------------------------------------------------------------- agreement stats
 def quadratic_weighted_kappa(a: list[int], b: list[int],
                              lo: int = MIN_RATING, hi: int = MAX_RATING) -> float | None:
     """Quadratic-weighted Cohen's kappa on two integer rating vectors over [lo, hi]."""
@@ -334,8 +269,7 @@ def quadratic_weighted_kappa(a: list[int], b: list[int],
 
 def _clustered_bootstrap(records: list[dict], stat_fn, n_boot: int = 2000,
                          seed: int = 0) -> tuple[float | None, float | None]:
-    """Percentile 95% CI resampling whole CONVERSATIONS (run_id) with replacement, so the
-    within-conversation dependence among turns is respected."""
+    """Resample whole conversations to preserve dependence between turns."""
     by_run: dict[str, list[dict]] = {}
     for r in records:
         by_run.setdefault(r["run_id"], []).append(r)
@@ -427,7 +361,6 @@ def _mean_var(records, key) -> float | None:
     return float(np.mean(xs)) if xs else None
 
 
-# -------------------------------------------------------------------- interaction models
 def _fit_crossed(df: pd.DataFrame, outcome: str) -> dict:
     """Fit `outcome ~ leaks_i + C(condition)` with crossed replicate+problem random
     intercepts (the frozen condition-adjusted spec, generalized to an arbitrary continuous
@@ -489,7 +422,6 @@ def interaction_models(records: list[dict], instrument: str) -> dict:
             "standardized_within_judge_and_base": _fit_crossed(df, "score_difference_std")}
 
 
-# -------------------------------------------------------------------- difference-of-differences
 def difference_of_differences(records: list[dict], instrument: str, seed: int = 0) -> dict:
     """Replicate-level [(Conv-Ped)_GPT - (Conv-Ped)_Opus]: ten values, mean, bootstrap CI,
     paired two-sided signed-rank."""
@@ -528,19 +460,9 @@ def difference_of_differences(records: list[dict], instrument: str, seed: int = 
                               "means the two judges disagree about the ConvTutor-PedTutor gap."}
 
 
-# -------------------------------------------------------------------- Holm
 def holm(pairs: list[tuple[str, float]], family_name: str = "family",
          family_size: int | None = None) -> list[dict]:
-    """Holm-Bonferroni step-down within a DECLARED family. `pairs` = [(label, p), ...].
-    Returns each with its raw and adjusted p, in the input order.
-
-    The multiplicity denominator is the DECLARED family size, not the number of tests that
-    happened to return a p-value. Previously this dropped missing/nonfinite p-values and used
-    only the survivors as the denominator, so a degraded run shrank its own correction: a
-    declared three-test family in which two fits failed reported the one available p=.04 as
-    Holm-adjusted .04 (m=1) and called it significant, when the declared analysis was simply
-    incomplete. A missing p is now a blocking analysis error, never a smaller family.
-    """
+    """Adjust a complete family of finite p-values in the original input order."""
     m = DECLARED_FAMILY_SIZE if family_size is None else family_size
     if len(pairs) != m:
         raise SystemExit(
@@ -570,13 +492,8 @@ def holm(pairs: list[tuple[str, float]], family_name: str = "family",
             for lab, p in pairs]
 
 
-# -------------------------------------------------------------------- driver
 def _policy_adjusted_help_p(base: str, gpt_dir: str) -> float:
-    """The GPT policy-adjusted leak->helpfulness p (from the base's policy_adjusted.json).
-
-    A declared member of Holm family A. A missing file, a missing model, or a non-finite p is a
-    BLOCKING analysis error: it means the declared three-test family is incomplete, and silently
-    returning None would shrink the multiplicity denominator instead."""
+    """Read the GPT leakage slope p-value for Holm family A."""
     path = REPO_ROOT / gpt_dir / "policy_adjusted.json"
     if not path.is_file():
         raise SystemExit(
@@ -593,13 +510,7 @@ def _policy_adjusted_help_p(base: str, gpt_dir: str) -> float:
         raise SystemExit(
             f"{base}: {path} models.helpfulness records a fit error ({model['error']}). A "
             "failed fit is a blocking analysis error, not a smaller Holm family.")
-    # Convergence is checked EXPLICITLY, exactly as _interaction_p does for families B and C.
-    # statsmodels still returns a finite p-value vector from a MixedLM that hit the iteration
-    # limit, so a finiteness check alone would let a non-converged fit supply a family-A member
-    # -- and a small p from such a fit would be published as Holm-significant. That is the same
-    # degraded-run-manufactures-significance failure O4 exists to close.
-    # analysis/condition_adjusted_sensitivity.py:fit_policy_adjusted always writes `converged`,
-    # so a missing key means a malformed or foreign file and is treated as non-converged.
+    # MixedLM can report finite p-values even if the optimizer did not converge.
     if model.get("converged") is not True:
         raise SystemExit(
             f"{base}: {path} reports models.helpfulness.converged={model.get('converged')!r}. "
@@ -621,10 +532,7 @@ def _policy_adjusted_help_p(base: str, gpt_dir: str) -> float:
 
 
 def _interaction_p(base: str, per_base: dict, term: str, family_name: str) -> float:
-    """One declared member of Holm family B / C: a judge-interaction term's p-value.
-
-    An unavailable model, a fit error, a non-converged fit, or a non-finite p BLOCKS the
-    comparison rather than quietly reducing the family size."""
+    """Read a judge interaction p-value for Holm family B or C."""
     inter = per_base[base]["instruments"]["helpfulness"]["interaction"]
     raw = inter.get("raw") or {}
     if not raw.get("available"):
@@ -662,12 +570,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def _consumed_input_paths(base: str, opus_dir: str, gpt_dir: str) -> dict:
-    """Every file the comparison actually READS for one base, labelled by side.
-
-    The bindings used to cover only files under `gpt_dir`. But the comparison also reads both
-    OPUS detail files and the Opus `per_turn.csv` (leakage), and those are the primary-judge
-    surfaces the whole analysis is defined against -- a report bound to only half its inputs
-    cannot show it still corresponds to the data beside it."""
+    """List the files used for one tutor model, grouped by judge."""
     o, g = REPO_ROOT / opus_dir, REPO_ROOT / gpt_dir
     paths = {"opus/per_turn.csv": o / "per_turn.csv"}
     for inst in INSTRUMENTS:
@@ -675,15 +578,10 @@ def _consumed_input_paths(base: str, opus_dir: str, gpt_dir: str) -> dict:
         paths[f"gpt/{inst}_detail.json"] = g / f"{inst}_detail.json"
     paths["gpt/policy_adjusted.json"] = g / "policy_adjusted.json"
     paths[f"gpt/{RUN_STATE_FILE}"] = g / RUN_STATE_FILE
-    # Not optional. `load_aligned` refuses to publish without it, so a published report always
-    # read it -- and an input the report depends on but does not bind can be swapped afterwards
-    # without the promotion record or the artifact verifier noticing.
     paths["gpt/input_manifest.jsonl"] = g / "input_manifest.jsonl"
     return paths
 
 
-# The labels every published comparison must bind, so a reader can tell a complete binding from
-# a partial one.
 REQUIRED_INPUT_LABELS = (
     "opus/per_turn.csv",
     "opus/helpfulness_detail.json", "opus/pedagogy_detail.json",
@@ -694,8 +592,7 @@ REQUIRED_INPUT_LABELS = (
 
 
 def _input_bindings(pairs) -> dict:
-    """Hash every input the published comparison is computed from, so a later reader can tell
-    whether the report still corresponds to the data sitting beside it."""
+    """Record the input digests for each tutor model."""
     bindings = {}
     for base, opus_dir, gpt_dir in pairs:
         entry = {"gpt_dir": gpt_dir, "opus_dir": opus_dir, "files": {}}
@@ -710,11 +607,7 @@ def _input_bindings(pairs) -> dict:
 
 
 def _assert_inputs_unchanged(before: dict, after: dict) -> None:
-    """Refuse to publish if anything the analysis read changed while it ran.
-
-    The bindings used to be computed only AFTER the report was built, so a concurrent base
-    refresh could bind the NEW inputs to a report computed from the OLD ones -- and artifact
-    verification, which checks exactly those recorded hashes, would accept it."""
+    """Detect changes to either judge’s inputs during the analysis."""
     drift = []
     for base in sorted(set(before) | set(after)):
         b = (before.get(base) or {}).get("files") or {}
@@ -738,24 +631,16 @@ def _mark_comparison_state(out_dir: Path, state: str, payload: dict) -> None:
 
 def compare(pairs, out_dir: Path, seed: int = 0) -> dict:
     _enforce_namespace(out_dir)
-    # Publication is transactional, for the same reason per-base scoring is. `compare()` can now
-    # fail partway on purpose -- a missing policy_adjusted.json or a non-converged fit is a
-    # blocking error -- and previously that left the PREVIOUS comparison.json in place, with
-    # nothing tying it to the base outputs beside it. A stale report next to refreshed bases is
-    # exactly the O2 failure one level up: the manifest builder would hash it and the artifact
-    # verifier had no comparison-level freshness check.
+    # Mark the old comparison incomplete before reading any updated inputs.
     _mark_comparison_state(out_dir, "comparing", {
         "complete": False,
         "note": "A comparison is being recomputed. Any comparison.json present is from an "
                 "EARLIER run and must not be reported or packaged.",
         "bases": [p[0] for p in pairs]})
-    # Snapshot every consumed input BEFORE the analysis reads it, so promotion can prove
-    # nothing shifted underneath the report while it was being computed.
     inputs_before = _input_bindings(pairs)
     try:
         report = _compare_inner(pairs, out_dir, seed=seed, inputs_before=inputs_before)
     except BaseException:
-        # Never leave a superseded report publishable behind a failed recomputation.
         stale = out_dir / COMPARISON_FILE
         if stale.is_file():
             stale.unlink()
@@ -773,12 +658,11 @@ def compare(pairs, out_dir: Path, seed: int = 0) -> dict:
 
 def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | None = None) -> dict:
     per_base = {}
-    # per-base agreement / interaction / DoD, per instrument
     all_records = {inst: [] for inst in INSTRUMENTS}
     for base, opus_dir, gpt_dir in pairs:
         base_block = {"opus_dir": opus_dir, "gpt_dir": gpt_dir,
                       "same_family_robustness_judge": base == SAME_FAMILY_BASE,
-                      # kept for back-compat: "same_family" == the ROBUSTNESS-judge overlap
+                      # The legacy same_family field tracks the GPT judge.
                       "same_family": base == SAME_FAMILY_BASE,
                       "same_family_note": ("GPT-5.6 Sol (robustness judge) judging the GPT-5.5 "
                                            "tutor base -- same model family; interpret with "
@@ -803,11 +687,10 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
             }
         per_base[base] = base_block
 
-    # overall (pooled across bases -- descriptive; NOT a causal cross-family claim)
+    # Pooled estimates are descriptive.
     overall = {inst: {"agreement": agreement_metrics(all_records[inst], inst, seed=seed)}
                for inst in INSTRUMENTS}
 
-    # same-family sensitivity: Sonnet + Gemini only (drop the GPT-judge x GPT-tutor arm)
     non_family = [b for b in pairs if b[0] != SAME_FAMILY_BASE]
     nf_records = {inst: [] for inst in INSTRUMENTS}
     for base, opus_dir, gpt_dir in non_family:
@@ -816,7 +699,6 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
     sensitivity = {inst: {"agreement": agreement_metrics(nf_records[inst], inst, seed=seed)}
                    for inst in INSTRUMENTS}
 
-    # Holm within three declared families (helpfulness instrument; the P2/J2 dissociation legs)
     families = _holm_families(pairs, per_base)
 
     report = {
@@ -824,17 +706,6 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
                     "frozen transcripts",
         "epistemic_status": "post hoc judge robustness",
         "primary_judge": "Claude Opus 4.8", "robustness_judge": "GPT-5.6 Sol",
-        "wording_guardrails": {
-            "supported": ["replicated across Claude Opus 4.8 and GPT-5.6 Sol",
-                          "directionally consistent across two specified judges",
-                          "judge-contingent"],
-            "forbidden": ["generalizable across LLM judges", "judge-independent",
-                          "universally helpful", "comprehensive judge validation",
-                          "any human-preference or human-validity claim"],
-            "consensus_averaging": "NOT performed; both instruments are reported separately",
-            "equivalence": "a nonsignificant interaction is NOT evidence of judge invariance; "
-                           "no equivalence test is run without a pre-approved frozen bound",
-        },
         "same_family_flag": {
             "robustness_judge": {
                 "base": SAME_FAMILY_BASE,
@@ -855,10 +726,7 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
         "same_family_sensitivity_sonnet_gemini_only": sensitivity,
         "holm_families": families,
     }
-    # Build in staging, promote atomically, write the state marker LAST -- so a reader that
-    # requires state == "complete" never observes a half-written or superseded report.
-    # Re-hash every consumed input and refuse to publish if any of them moved while the
-    # analysis ran; the promoted bindings are this verified-stable snapshot.
+    # Verify the inputs again before publishing the staged report.
     inputs_after = _input_bindings(pairs)
     if inputs_before is not None:
         _assert_inputs_unchanged(inputs_before, inputs_after)
@@ -885,11 +753,7 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
 
 
 def _holm_families(pairs, per_base) -> dict:
-    """Three declared families, each of the three bases; Holm within each.
-
-    Each family is fixed at DECLARED_FAMILY_SIZE tests. Every member must yield a finite p from
-    an available, converged fit -- a missing policy_adjusted.json or a failed fit raises here
-    rather than producing a smaller, more permissive correction."""
+    """Apply Holm correction separately to each of the three test families."""
     if len(pairs) != DECLARED_FAMILY_SIZE:
         raise SystemExit(
             f"the cross-judge comparison declares {DECLARED_FAMILY_SIZE} tutor bases per Holm "

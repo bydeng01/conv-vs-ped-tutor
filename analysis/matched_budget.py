@@ -1,28 +1,11 @@
-"""Matched visible-turn-budget compute-fairness pass (paper-plan.md §10).
+"""Compare tutoring policies with the same number of visible tutor turns (§10).
 
-§10 names two compute-fairness controls: the cost-normalized sensitivity (outcomes per 1k
-tutor tokens — already in analysis/inferential.py `cost_normalized`) and "the primary
-comparison fixes the same visible-turn budget across tutors." This module is the second one,
-run as a read-only robustness re-analysis over the frozen confirmatory tables/logs.
+For each problem and replicate, keep the first K tutor turns and the student's
+response to turn K. K is the smaller of the two answer-phase turn counts.
+Use the recorded leakage and helpfulness scores and recompute independent work
+over the truncated dialogue. Report changes in direction or significance.
 
-The rule was specified on June 26, 2026. For each
-(problem, replicate) pair, K = min over conv/ped of the in-window (answer-phase) visible
-tutor-turn count; truncate BOTH conditions to the first K tutor turns of that problem and the
-student turns up to (and including) the response to the K-th tutor turn. The three marginals
-are recomputed over the truncated turns with the SAME aggregation as the frozen per-session
-metrics, then run through the SAME §10 inference (analysis/inferential.py `j1`/`j2`). J2 is a
-secondary robustness; the per-1k-tutor-token sensitivity is surfaced alongside so both §10
-views appear together. Any marginal whose direction or significance changes vs its full-window
-value is flagged.
-
-Nothing here re-runs a session, re-judges a turn, or modifies a window/rubric/prompt/metric/
-problem/log. It REUSES: the frozen per-turn leakage flags (per_turn.csv `leaks`), the cached
-per-turn helpfulness scores (per_turn.csv `helpfulness` / helpfulness_cache.json — the judge is
-NOT called), the frozen independence regex (metrics.attempts_reasoning, applied to the
-truncated student window), and analysis/inferential.py. Reported regardless of outcome (§11).
-
-Usage:
-  python analysis/matched_budget.py results/confirmatory
+Run python analysis/matched_budget.py results/confirmatory.
 """
 from __future__ import annotations
 
@@ -340,11 +323,8 @@ def run(results_dir: Path) -> dict:
         "j2_full_window": _j2_slim(full.get("j2", {})),
         "j2_leaky_cell_sizes_by_condition": j2_cells,
         "cost_normalized_per_1k_tutor_tok": full.get("cost_normalized", {}),
-        "note": "Read-only over the frozen results/logs at freeze 1a12b56. Reuses the frozen "
-                "per-turn leakage flags, the CACHED per-turn helpfulness (judge NOT re-run), and "
-                "the frozen independence regex. Same §10 inference as the primary (paired "
-                "two-sided Wilcoxon, Cliff's delta, conversation-level CIs). Reported regardless "
-                "of outcome (§11); K is the single pairwise minimum, not tuned.",
+        "note": "The matched window uses the smaller answer-phase turn count for each pair. "
+                "Analysis follows §10 using the original leakage flags and cached helpfulness ratings.",
     }
     return report
 

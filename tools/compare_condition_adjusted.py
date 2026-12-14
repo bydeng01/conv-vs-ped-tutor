@@ -72,9 +72,7 @@ def main() -> None:
             failures.append(f"{label}: significance at alpha={ALPHA} flips "
                             f"(p {want['p_value']:.3g} -> {got['p_value']:.3g})")
 
-        # Sign is only meaningful where the effect is distinguishable from zero. A null
-        # coefficient that wanders across zero while staying nonsignificant has not changed
-        # any claim; asserting its sign would be asserting the sign of noise.
+        # Only significant effects have a reported direction.
         if want["p_value"] < ALPHA and (want["coefficient"] > 0) != (got["coefficient"] > 0):
             failures.append(f"{label}: significant coefficient changed sign "
                             f"({want['coefficient']:+.4f} -> {got['coefficient']:+.4f})")

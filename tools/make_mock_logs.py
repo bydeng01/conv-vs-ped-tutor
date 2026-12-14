@@ -1,21 +1,6 @@
-"""Generate clean stored sessions for exercising the metrics pipeline offline.
+"""Generate synthetic sessions for offline metric and judge tests.
 
-Runs the continuous protocol (protocol/full_session) on the MOCK backend, once
-per condition, each into its own logs/<run_id>/ directory. The mock text is not
-behaviorally realistic (the generic mock tutor ignores the scoped node prompts),
-but it exercises every code path the metrics pipeline depends on: per-problem
-student/tutor calls, PedTutor's several-calls-per-visible-turn cost accounting,
-phase labels, and the new problem_id tag on tutor calls.
-
-Each run dir also gets a full_session_result.json (the harness's own
-ItemResult/FullSessionResult accounting) so the pipeline's log-derived numbers can
-be cross-checked against the source of truth at the harness level.
-
-This is a development/test utility (like experiments/ped_smoke.py); it does not
-change any experiment runtime behavior. Output is synthetic — do NOT report it.
-
-Usage:
-  python tools/make_mock_logs.py --seed 0 --conditions cold,conv,ped
+Run with python tools/make_mock_logs.py --seed 0 --conditions cold,conv,ped.
 """
 from __future__ import annotations
 

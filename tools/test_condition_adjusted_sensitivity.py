@@ -1,7 +1,4 @@
-"""Regression and guardrail tests for the post hoc policy-adjusted sensitivity.
-
-Run:  python tools/test_condition_adjusted_sensitivity.py
-"""
+"""Test the post hoc policy-adjusted models against the published estimates."""
 from __future__ import annotations
 
 import json
@@ -48,20 +45,13 @@ def check(name: str, condition: bool) -> None:
 
 
 def skip(name: str, why: str) -> None:
-    """A check that does not APPLY here. Tallied separately -- a skip is not a pass."""
     global _skipped
     _skipped += 1
     print(f"  SKIP  {name}\n          ({why})")
 
 
 def _pinned_environment() -> tuple[bool, str]:
-    """(is_pinned, why_not) for the environment recorded in artifact/pinned-environment.json.
-
-    The checkpoints in EXPECTED are exact fits of crossed mixed models. Those are not
-    portable across BLAS implementations: identical package versions on Linux/OpenBLAS and
-    macOS/Accelerate land on different variance-component optima (one boundary estimate
-    moves from 1.1e-10 to 6.5e-3), which is why the OS and CPU are part of the pin and not
-    just the package set. Pip pinning alone does not reproduce these numbers."""
+    """Exact mixed model estimates depend on the platform and BLAS implementation."""
     recorded = json.loads((REPO_ROOT / "artifact" / "pinned-environment.json").read_text())
     want_os = recorded["analysis_hardware"]["operating_system"]
     system = platform.system()
@@ -142,11 +132,7 @@ def test_missing_required_values_are_rejected() -> None:
 
 
 def test_regression_checkpoints_portable() -> None:
-    """The load-bearing claims, asserted at a tolerance that survives a BLAS change.
-
-    What the sensitivity analysis is used for is the SIGN of the leakage coefficient and
-    whether it clears alpha -- not its sixth decimal. Those hold on every platform tried;
-    the sixth decimal does not. This check runs everywhere and is the one CI enforces."""
+    """Allow numerical differences across platforms and check significance and direction."""
     print("\n[numerical regression -- portable]")
     report = S.analyze()
     for base, models in EXPECTED.items():
@@ -186,9 +172,6 @@ def test_output_is_additive() -> None:
     print("\n[additive output]")
     check("default output is the dedicated sensitivity result",
           S.DEFAULT_OUTPUT == Path("results/condition_adjusted_sensitivity/analysis.json"))
-    check("default output is not inference.json", S.DEFAULT_OUTPUT.name != "inference.json")
-    check("default output is outside confirmatory dirs",
-          "confirmatory" not in S.DEFAULT_OUTPUT.parts)
     check("manuscript values have a dedicated generated path",
           S.DEFAULT_LATEX_OUTPUT == Path("results/condition_adjusted_sensitivity/values.tex"))
 

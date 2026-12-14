@@ -1,36 +1,11 @@
-"""Second-judge (GPT-5.6 Sol) robustness audit over the frozen confirmatory transcripts.
+"""Score the original training dialogues with GPT-5.6 Sol as a post hoc second judge.
 
-EPISTEMIC STATUS: prospectively specified post hoc cross-judge robustness analysis over
-frozen transcripts (cross-judge-amendment-2026-07-19.md). Claude Opus 4.8 remains the
-frozen PRIMARY judge. GPT-5.6 Sol is an additive ROBUSTNESS judge applied to the
-already-collected transcripts. This runner never re-runs the student, the tutors, the
-training protocol, or the Opus judge; it makes ZERO tutor / student / Anthropic / Gemini
-calls. It scores the SAME visible-training tutor turns, over the SAME frozen answer-phase
-window, using the EXACT frozen helpfulness (analysis/judge.py) and pedagogy
-(analysis/judge_pedagogy.py) prompts and parsers -- imported, never re-implemented.
+Both judges use the same visible turns, rubrics and parsers. The primary Opus
+scores remain in the confirmatory tables. Sol outputs go under judge_robustness.
 
-The prompt sent to GPT contains ONLY the student-visible dialogue + the frozen rubric,
-exactly like the Opus pass (analysis.judge.dialogue_for_turn excludes PedTutor's internal
-state_tracker; condition, policy name, base identity, canonical answer, leakage strings,
-node names, and reference solutions are never in the prompt).
-
-Modes (see the module CLI):
-  --preflight         one SYNTHETIC (non-study) dialogue through both rubrics to resolve
-                      the transport contract (model access, endpoint, reasoning field,
-                      output-token field, seed support, returned model, parser, finish
-                      reason, usage). Writes preflight/ and preflight/resolved_config.json.
-  --manifest-only     OFFLINE: write input_manifest.jsonl + protected-primary.sha256 +
-                      plan.json (expected unit/call counts). No provider calls.
-  (default scoring)   the paid pass: score every unit x rubric x rep with cache + retry.
-                      Requires a completed preflight. Writes final detail/CSV/analysis
-                      files only after completeness (n_valid == 3 everywhere) passes.
-  --offline-cache-only  reconstruct from the released per-rep cache with a hard tripwire:
-                      any cache miss aborts (no provider call, no synthetic score).
-  --judge-backend mock  OFFLINE plumbing with synthetic scores (do NOT report); exercises
-                      the whole pipeline with no key.
-
-Output namespace (enforced): results/judge_robustness/gpt-5.6-sol/<base>/ (never a
-canonical results dir).
+Use --manifest-only to prepare inputs and --preflight to test the endpoint.
+Scoring uses paid calls unless --judge-backend mock or --offline-cache-only
+is selected. Offline reconstruction stops on a missing score.
 """
 from __future__ import annotations
 
@@ -754,30 +729,14 @@ class _SpendLedger:
         self.invocations = []
         self._load()
 
-    # How to recover a lost or damaged ledger, stated accurately. The wire log is NOT a
-    # per-HTTP-request journal: `_write_wire` runs once per rating ATTEMPT, transport retries
-    # are a COUNT inside that record, and a call whose transport retries are all exhausted
-    # raises before any record is written. Telling an operator to "reconstruct the attempt
-    # count from the wire log" therefore under-counts real spend by exactly the retries the
-    # per-request charge exists to capture -- the fail-OPEN direction, in the one message
-    # printed when the fail-closed gates fire.
     _RECOVERY = (
-        "To recover: prefer a previously promoted provenance.json for this base, whose "
-        "spend_containment.spend_ledger.http_attempts_total is the exact lifetime figure. "
-        "Failing that, the wire log gives only a LOWER BOUND -- it holds one record per "
-        "rating ATTEMPT (transport retries are the `transport_retries` count inside each "
-        "record, and an attempt whose retries were all exhausted wrote no record at all), so "
-        "requests >= (records) + (sum of transport_retries). Re-authorize "
-        "--max-provider-calls from a deliberately CONSERVATIVE estimate above that bound; the "
-        "ledger is cumulative and never rewinds, so over-stating prior spend is the safe "
-        "direction and under-stating it silently replenishes the allowance.")
+        "Recover the count from spend_containment.spend_ledger.http_attempts_total "
+        "in the latest complete provenance.json. Include any later attempts. "
+        "The wire record count plus transport_retries is a lower bound because "
+        "exhausted requests may leave no record. Avoid underestimating prior spend.")
 
     def _corrupt(self, why: str) -> None:
-        raise SystemExit(
-            f"SPEND LEDGER CORRUPT: {_repo_rel(self.path)} {why}. A ledger that cannot be "
-            "trusted must NOT be read as zero prior spend -- that silently replenishes the "
-            "lifetime authorization, which is the one thing this file exists to prevent. "
-            f"Refusing to run. {self._RECOVERY}")
+        raise SystemExit(f"Invalid spend ledger {_repo_rel(self.path)}: {why}. {self._RECOVERY}")
 
     def _live_spend_evidence(self) -> list[str]:
         """Traces that billable requests were already issued for this base.
@@ -1925,15 +1884,9 @@ def _score_one_rep(instrument, spec, u, rep, caller, backend, seed_supported, st
         if expected_fingerprint and fp and fp != expected_fingerprint:
             if not allow_fingerprint_drift:
                 raise SystemExit(
-                    f"SYSTEM-FINGERPRINT DRIFT mid-batch: preflight froze "
-                    f"{expected_fingerprint!r} but this call returned {fp!r} {where}. The served "
-                    "model ID is unchanged, so this is an in-place BACKEND change: ratings before "
-                    "and after it come from different scoring regimes. Stopping.\n"
-                    "  * The cache is intact -- nothing already paid for is lost.\n"
-                    "  * To continue deliberately, re-run with --allow-fingerprint-drift. Every "
-                    "fingerprint observed is then recorded in completeness.json and "
-                    "provenance.json, and the run is marked as spanning multiple backends, which "
-                    "MUST be disclosed alongside the results.")
+                    f"System fingerprint changed from {expected_fingerprint!r} to {fp!r} {where}. "
+                    "Cached ratings are preserved. Use --allow-fingerprint-drift to continue "
+                    "and record the change in completeness.json and provenance.json.")
         # A DEGRADED response is not a valid rating even when it happens to parse. A
         # `finish_reason` other than 'stop' means the reply was cut off (e.g. truncated at the
         # output-token limit) and missing usage means the call cannot be cost-audited. The
@@ -2405,11 +2358,6 @@ def _provenance(loaded, scored, cfg, backend, resolved, reps, rubrics) -> dict:
                                "provider_routing": PROVIDER_PIN,
                                "backend": backend},
         "spend_containment": scored.get("budget"),
-        # The per-rating served-upstream attestation, reported for EVERY promoted rating. On
-        # this route it replaces system_fingerprint as the identity control below the model
-        # label -- and it is a strictly stronger one than the original freeze ever had, since
-        # system_fingerprint was already None on OpenAI direct (fingerprint_drift_detectable
-        # was false there), so nothing that worked was given up.
         "served_provider_identity": {
             "provider_configured": _judge_provider(cfg),
             "endpoint": _provider_cfg(cfg).get("base_url"),
@@ -2420,18 +2368,9 @@ def _provenance(loaded, scored, cfg, backend, resolved, reps, rubrics) -> dict:
             "spans_multiple_providers": scored.get("spans_multiple_providers"),
             "observed_disagrees_with_frozen": scored.get(
                 "served_provider_disagrees_with_frozen"),
-            "note": "Ratings were served through an intermediary (OpenRouter), pinned to the "
-                    "`openai` upstream with fallbacks DISABLED. Each rating records the "
-                    "upstream that actually served it, taken from the response body's "
-                    "top-level `provider` field; a promoted base is asserted to have one "
-                    "identified upstream for every rating. `requested_model` is the ROUTER's "
-                    "slug and attests to the router's label, not to an upstream deployment -- "
-                    "which is why the per-rating attestation above, and the dated snapshot the "
-                    "route resolves to, are the identity evidence. The residual caveat is the "
-                    "intermediary itself: one additional hop that could in principle misroute, "
-                    "mitigated by the enforced pin (a bogus provider tag is refused) and by "
-                    "this per-rating attestation. See "
-                    "cross-judge-amendment-openrouter-2026-07-20.md.",
+            "note": "OpenRouter reports the serving provider for each rating. "
+                    "The model slug alone does not identify an upstream deployment. "
+                    "See cross-judge-amendment-openrouter-2026-07-20.md.",
         },
         "served_backend_identity": {
             "system_fingerprint_frozen_at_preflight": scored.get("system_fingerprint_frozen"),
@@ -2439,13 +2378,7 @@ def _provenance(loaded, scored, cfg, backend, resolved, reps, rubrics) -> dict:
             "spans_multiple_backends": scored.get("spans_multiple_backends"),
             "observed_disagrees_with_frozen": scored.get("observed_disagrees_with_frozen"),
             "fingerprint_drift_allowed": scored.get("fingerprint_drift_allowed"),
-            "note": "`gpt-5.6-sol` is not an immutable dated snapshot. A change of "
-                    "system_fingerprint under an unchanged model ID is an in-place BACKEND "
-                    "update. Read BOTH flags: spans_multiple_backends true means this run "
-                    "MIXED regimes; observed_disagrees_with_frozen true means at least one "
-                    "rating came from a backend other than the one frozen at preflight -- "
-                    "which a fully-cached resume shows WITHOUT spanning, since it observes a "
-                    "single (rotated) fingerprint. Either flag MUST be disclosed."},
+            "note": "A single observed fingerprint can differ from the one recorded at preflight."},
         "versions": _pkg_versions(),
         "rubric_and_module_hashes": {
             "analysis/judge.py": _sha256_file(REPO_ROOT / "analysis/judge.py"),

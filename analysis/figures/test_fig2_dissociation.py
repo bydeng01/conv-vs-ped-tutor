@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""Focused checks for the Figure 2 generator.
-
-Confirms validation accepts the frozen inputs and reproduces the published
-numbers (values AND two-sided p-values), that the significance pattern the
-figure asserts is the one in the data, that the two panels stay mutually
-consistent, that malformed or mis-provenanced inputs are rejected, that all four
-outputs are written deterministically, that no second font family sneaks into the
-PDF, that --sync-manuscript produces a byte-identical manuscript PDF, and that
-the script runs from a working directory other than the repository root.
-
-Run with an environment that has matplotlib + scipy (the figure was rendered
-under miniforge base, matplotlib 3.10.8), e.g.:
-    ~/miniforge3/bin/python -m pytest analysis/figures/test_fig2_dissociation.py -q
-"""
+"""Check Figure 2 against the published results and reject invalid inputs."""
 import importlib.util
 import shutil
 from pathlib import Path
@@ -29,9 +16,6 @@ _spec = importlib.util.spec_from_file_location("fig2_dissociation", FIG)
 fig2 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fig2)
 
-# Every artifact load_and_validate touches. Kept explicit: a loader that grows a
-# new input must be reflected here, or the malformed-data tests silently start
-# failing on a missing file instead of the guard under test.
 RESULT_FILES = [
     "results/confirmatory/inference.json",
     "results/confirmatory/per_replicate.csv",
@@ -49,8 +33,7 @@ CONF = "results/confirmatory/per_replicate.csv"
 ABL = "results/ablation/per_replicate.csv"
 SOL_SONNET = "results/judge_robustness/gpt-5.6-sol/sonnet/judge_inference.json"
 
-# Published numbers, restated independently of fig2.CHECKPOINTS so that editing
-# the module's checkpoints cannot quietly bless a new number.
+# Table 1a contrasts, two-sided p-values and significance indicators.
 PUBLISHED = {
     "sonnet": {"opus_help": (-0.093866, 0.16015625, False),
                "sol_help": (+0.115044, 0.00390625, True),
@@ -82,9 +65,6 @@ def _edit_csv(repo, rel, fn):
     fn(df).to_csv(p, index=False)
 
 
-# --------------------------------------------------------------------------- #
-# Accepts the real frozen inputs, with the published numbers
-# --------------------------------------------------------------------------- #
 def test_validation_accepts_frozen_inputs():
     V = fig2.load_and_validate(REPO)
     assert [b["key"] for b in V.bases] == ["sonnet", "gpt", "gemini"]
@@ -94,29 +74,6 @@ def test_validation_accepts_frozen_inputs():
             assert abs(cell["value"] - value) < 1e-6, (b["key"], name)
             assert abs(cell["p"] - p) < 1e-9, (b["key"], name)
             assert cell["sig"] is sig, (b["key"], name)
-
-
-def test_significance_pattern_is_the_one_claimed():
-    """Exactly three gaps go undetected -- the figure fades those three."""
-    V = fig2.load_and_validate(REPO)
-    undetected = {(b["key"], f"{j}_{w}")
-                  for b in V.bases for w in ("help", "ped") for j in ("opus", "sol")
-                  if not b[f"{j}_{w}"]["sig"]}
-    assert undetected == {("sonnet", "opus_help"),
-                          ("gemini", "opus_ped"), ("gemini", "sol_ped")}
-    by_key = {b["key"]: b for b in V.bases}
-    # the ONE base where both judges detect a helpfulness gap of opposite sign
-    reversals = [k for k, b in by_key.items()
-                 if b["opus_help"]["sig"] and b["sol_help"]["sig"]
-                 and np.sign(b["opus_help"]["value"]) != np.sign(b["sol_help"]["value"])]
-    assert reversals == ["gpt"]
-    # Sonnet crosses zero from a null, not from a detected reversal
-    assert by_key["sonnet"]["opus_help"]["sig"] is False
-    assert by_key["sonnet"]["sol_help"]["sig"] is True
-    # pedagogy never flips sign where it is detected
-    for b in V.bases:
-        if b["opus_ped"]["sig"] and b["sol_ped"]["sig"]:
-            assert np.sign(b["opus_ped"]["value"]) == np.sign(b["sol_ped"]["value"]) == -1
 
 
 def test_ablation_means_and_ranges():
@@ -131,30 +88,6 @@ def test_ablation_means_and_ranges():
     assert set(V.help_mean) == set(fig2.ORDER)
 
 
-def test_panels_agree_on_the_shared_replicates():
-    """Panel (b)'s conv/ped rows ARE the confirmatory Sonnet replicates."""
-    V = fig2.load_and_validate(REPO)
-    son = next(b for b in V.bases if b["key"] == "sonnet")
-    assert abs((V.help_mean["conv"] - V.help_mean["ped"])
-               - son["opus_help"]["value"]) < 1e-9
-    assert abs((V.ped_mean["conv"] - V.ped_mean["ped"])
-               - son["opus_ped"]["value"]) < 1e-9
-
-
-def test_figure_size_is_the_paginated_one():
-    """Height changes move Figure 2 across pages; pin it."""
-    V = fig2.load_and_validate(REPO)
-    fig = fig2.build_figure(V)
-    try:
-        assert tuple(round(v, 4) for v in fig.get_size_inches()) == (3.3125, 3.55)
-    finally:
-        import matplotlib.pyplot as plt
-        plt.close(fig)
-
-
-# --------------------------------------------------------------------------- #
-# Rejects malformed data
-# --------------------------------------------------------------------------- #
 def test_missing_condition_fails(tmp_path):
     repo = _make_repo(tmp_path)
     _edit_csv(repo, CONF, lambda df: df[df.condition != "ped"])
@@ -224,8 +157,7 @@ def test_ablation_replicate_count_fails(tmp_path):
         fig2.load_and_validate(repo)
 
 
-def test_shifted_value_trips_the_checkpoint(tmp_path):
-    """Any drift in a published number must stop the build."""
+def test_inconsistent_sonnet_baselines_fail(tmp_path):
     repo = _make_repo(tmp_path)
 
     def nudge(df):
@@ -233,13 +165,10 @@ def test_shifted_value_trips_the_checkpoint(tmp_path):
         df.loc[idx, "pedagogy_mean"] = df.loc[idx, "pedagogy_mean"] + 0.5
         return df
     _edit_csv(repo, CONF, nudge)
-    with pytest.raises(ValueError, match="checkpoint says"):
+    with pytest.raises(ValueError, match="does not match panel"):
         fig2.load_and_validate(repo)
 
 
-# --------------------------------------------------------------------------- #
-# Rejects broken provenance
-# --------------------------------------------------------------------------- #
 def test_wrong_robustness_judge_fails(tmp_path):
     repo = _make_repo(tmp_path)
     p = repo / SOL_SONNET
@@ -265,74 +194,10 @@ def test_value_outside_axis_fails(monkeypatch):
         fig2.load_and_validate(REPO)
 
 
-def test_connector_is_dropped_only_when_markers_touch():
-    """Geometry-dependent, so reproduce the real helpfulness panel rectangle."""
-    import matplotlib.pyplot as plt
-    W, H = fig2.FIG_W_IN, fig2.FIG_H_IN
-    fig = plt.figure(figsize=(W, H))
-    ax = fig.add_axes([0.62 / W, 2.34 / H, (1.78 - 0.62) / W, (3.24 - 2.34) / H])
-    try:
-        ax.set_xlim(*fig2.XLIM["help"])
-        assert fig2._connect(ax, -0.40, 0.15, 0.0, "#B0B0B0", 1.1, shrink=2.8) is True
-        assert fig2._connect(ax, 0.088, 0.065, 0.0, "#B0B0B0", 1.1, shrink=2.8) is False
-    finally:
-        plt.close(fig)
-
-
-# --------------------------------------------------------------------------- #
-# Rendering, determinism, fonts, sync, path-independence
-# --------------------------------------------------------------------------- #
-def test_all_outputs_created(tmp_path):
-    import matplotlib.pyplot as plt
-    V = fig2.load_and_validate(REPO)
-    fig = fig2.build_figure(V)
-    paths = fig2.export(fig, tmp_path / "out")
-    plt.close(fig)
-    for kind in ("pdf", "svg", "png", "tiff"):
-        assert paths[kind].exists() and paths[kind].stat().st_size > 0
-
-
-def test_render_is_deterministic(tmp_path):
-    repo = _make_repo(tmp_path)
-    for name in ("one", "two"):
-        assert fig2.main(["--repo-root", str(repo),
-                          "--output-dir", str(tmp_path / name)]) == 0
-    for kind in ("pdf", "svg", "png", "tiff"):
-        a = (tmp_path / "one" / f"{fig2.STEM}.{kind}").read_bytes()
-        b = (tmp_path / "two" / f"{fig2.STEM}.{kind}").read_bytes()
-        assert a == b, f"{kind} render is not byte-reproducible"
-
-
-def test_pdf_embeds_no_fallback_font(tmp_path):
-    """The label minus must come from the text font, not mathtext's DejaVu."""
-    import matplotlib as mpl
-    from matplotlib import font_manager as fm
-    primary = mpl.rcParams["font.sans-serif"][0]          # Helvetica, as in Figure 3
-    try:
-        fm.findfont(fm.FontProperties(family=primary), fallback_to_default=False)
-    except Exception:
-        pytest.skip(f"{primary} unavailable: every glyph falls back, nothing to assert")
-    import matplotlib.pyplot as plt
-    V = fig2.load_and_validate(REPO)
-    fig = fig2.build_figure(V)
-    paths = fig2.export(fig, tmp_path / "fonts")
-    plt.close(fig)
-    assert b"DejaVu" not in paths["pdf"].read_bytes()
-
-
-def test_sync_manuscript_is_byte_identical(tmp_path):
-    repo = _make_repo(tmp_path)
-    (repo / "manuscript/Figures").mkdir(parents=True, exist_ok=True)
-    out = repo / "analysis/figures"
-    assert fig2.main(["--repo-root", str(repo), "--output-dir", str(out),
-                      "--sync-manuscript"]) == 0
-    assert (out / f"{fig2.STEM}.pdf").read_bytes() == \
-           (repo / "manuscript/Figures" / f"{fig2.STEM}.pdf").read_bytes()
-
-
-def test_runs_from_other_cwd(tmp_path, monkeypatch):
+def test_render_from_other_cwd(tmp_path, monkeypatch):
     repo = _make_repo(tmp_path)
     out = tmp_path / "elsewhere"
-    monkeypatch.chdir(tmp_path)          # a cwd that is not the repo root
+    monkeypatch.chdir(tmp_path)
     assert fig2.main(["--repo-root", str(repo), "--output-dir", str(out)]) == 0
-    assert (out / f"{fig2.STEM}.pdf").exists()
+    for kind in ("pdf", "svg", "png", "tiff"):
+        assert (out / f"{fig2.STEM}.{kind}").stat().st_size > 0

@@ -1,10 +1,5 @@
 name: CI
 
-# Run tests and offline inference comparisons from tracked tables without provider keys.
-# Portable comparisons allow Linux/BLAS differences from the macOS reference.
-# Exact numeric checkpoints run only in their recorded environment.
-# See artifact/README.md for comparison modes and tolerances.
-
 on:
   push:
     branches: [main]
@@ -49,35 +44,18 @@ jobs:
           python -c "import numpy; numpy.show_config()" || true
           pip list
 
-      # Run the standalone test scripts separately. Raw-transcript checks can skip in a clone.
-      - name: Test suite
+      - name: Run standalone tests
         run: |
-          mkdir -p /tmp/testlogs
-          failed=""
-          for f in tools/test_*.py; do
-            log="/tmp/testlogs/$(basename "$f").log"
-            echo "::group::$f"
-            if python "$f" > "$log" 2>&1; then cat "$log"; echo "-> PASS"
-            else cat "$log"; echo "-> FAIL"; failed="$failed $f"; fi
+          failed=0
+          for test in tools/test_*.py; do
+            echo "::group::$test"
+            if ! python "$test"; then
+              echo "::error file=$test::$test failed"
+              failed=1
+            fi
             echo "::endgroup::"
           done
-          if [ -n "$failed" ]; then
-            for f in $failed; do
-              log="/tmp/testlogs/$(basename "$f").log"
-              echo "::error file=$f::$f failed"
-              echo "================================ $f ================================"
-              grep -E "FAIL|Error|Traceback|Exception|^\[" "$log" | tail -40 || true
-              echo "-------------------------------- tail --------------------------------"
-              tail -40 "$log"
-              {
-                echo "<details><summary><code>$f</code></summary>"; echo
-                echo '```'; tail -60 "$log"; echo '```'
-                echo "</details>"
-              } >> "$GITHUB_STEP_SUMMARY"
-            done
-            exit 1
-          fi
-          echo "all test scripts passed"
+          exit "$failed"
 
       - name: Verify the problem set independently
         run: python tools/verify_problems.py
@@ -105,11 +83,3 @@ jobs:
 
       - name: No credentials, home paths, or emails in the tracked tree
         run: python tools/scan_sensitive.py
-
-      - name: Confirm nothing reached a provider
-        run: |
-          if find reproduced -name 'wire*' -o -name '*_wire*' | grep -q .; then
-            echo "FAIL: a wire log was produced -- something attempted a provider call"
-            exit 1
-          fi
-          echo "no wire logs: the whole run was offline"

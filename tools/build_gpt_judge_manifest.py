@@ -1,16 +1,4 @@
-"""Build (and optionally verify) the GPT-5.6 Sol judge wire-log / score-artifact manifest.
-
-The second-judge robustness caches and raw provider WIRE logs are gitignored (like logs/),
-so they need their own SHA-256 manifest to enter the submission artifact and to be checkable
-after extraction. This pins every file under ``results/judge_robustness/`` -- the input
-manifests, protected-primary hashes, the per-rep score caches, the raw wire logs, and the GPT
-detail/CSV/analysis outputs -- so the whole second-judge score provenance is verifiable with
-``shasum -a 256 -c gpt-judge-wire-log-manifest.sha256``.
-
-Run (after the live GPT judge pass):
-  python tools/build_gpt_judge_manifest.py
-  shasum -a 256 -c gpt-judge-wire-log-manifest.sha256
-"""
+"""Record checksums for the second judge's scores, caches and wire logs."""
 from __future__ import annotations
 
 import argparse
@@ -38,14 +26,7 @@ def _acceptable(p: Path) -> bool:
     return (p.is_file() and not p.is_symlink()
             and not (set(relative.parts) & EXCLUDED_PARTS)
             and p.name not in EXCLUDED_NAMES
-            # `tmp.`-prefixed DIRECTORIES as well as file names, matching
-            # tools/build_submission_artifact.py:acceptable(). The cross-judge runner stages an
-            # unpromoted attempt in `<base>/tmp.staging.<pid>/` whose members have ordinary
-            # names (per_turn.csv, provenance.json, ...). A name-only filter would pin those
-            # files here while the artifact builder correctly drops them from the payload --
-            # the manifest would then reference files the artifact does not contain, and
-            # verify_artifact would fail on a legitimately complete run. It would also publish
-            # hashes of exactly the unpromoted outputs transactional promotion withholds.
+            # Exclude staging directories as well as temporary files.
             and not any(part.startswith("tmp.") for part in relative.parts))
 
 
@@ -58,10 +39,7 @@ def collect() -> list[Path]:
 
 
 def _backends_in(obj) -> list[str]:
-    """Every value under a "backend" key, at any depth. A compact copy of the classifier shared
-    by tools/build_submission_artifact.py and artifact/verify_artifact.py (every "backend" key
-    the runner writes denotes the JUDGE backend); tools/test_cross_judge_audit.py pins the
-    three to the same verdicts."""
+    """Collect judge backends from nested metadata."""
     found = []
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -76,21 +54,10 @@ def _backends_in(obj) -> list[str]:
 
 
 def refuse_mock_artifacts(files: list[Path]) -> None:
-    """A manifest must never certify rehearsal output.
-
-    This builder is backend-blind by construction (it pins whatever exists), and the artifact
-    verifier's post-live branch is entered on manifest PRESENCE -- so building the manifest
-    after the prescribed three-base mock rehearsal was the first step of a chain that packaged
-    and verified an all-synthetic "second-judge layer". Refuse while any collected file records
-    backend="mock". Unreadable files are fine to PIN (hashing needs no parse); only a positive
-    mock marker refuses."""
+    """Reject synthetic scores before writing the release manifest."""
     offending = set()
     for p in files:
-        # Parse per LINE, skipping only the unparseable line, and stop at the first mock
-        # marker. One whole-file try/except used to skip the ENTIRE file on a single torn
-        # tail or stray byte -- so a truncated mock wire log hid every mock marker it held
-        # and the rehearsal got pinned. Streaming also never loads a post-live wire log
-        # (the largest files in the tree, one raw model response per record) into memory.
+        # A truncated last record should not conceal earlier mock calls.
         found_mock = False
         try:
             if p.suffix == ".jsonl":
@@ -113,15 +80,8 @@ def refuse_mock_artifacts(files: list[Path]) -> None:
             offending.add(_rel(p.parent))
     if offending:
         raise SystemExit(
-            "refusing to build the manifest: MOCK rehearsal output is present under\n  - "
-            + "\n  - ".join(sorted(offending))
-            + "\nA manifest would certify synthetic scores as the packaged second-judge layer."
-            " Sweep the rehearsal's outputs in the listed directories: cache/, wire/, the"
-            " detail/CSV/analysis files, run_state.json, spend_ledger.json, and -- in the"
-            " preflight directory -- preflight.json and resolved_config.json (mock preflight"
-            " files are tracked-pattern, so committing them at the freeze would let the later"
-            " PAID preflight dirty the frozen tree and deadlock live scoring). KEEP plan.json,"
-            " input_manifest.jsonl, and protected-primary.sha256. Then rebuild.")
+            "Mock scores found in:\n  - " + "\n  - ".join(sorted(offending))
+            + "\nRemove mock outputs before building the release manifest.")
 
 
 def _rel(p: Path) -> str:
@@ -141,9 +101,7 @@ def build(manifest: Path) -> None:
     print(f"wrote {_rel(manifest)}  ({len(files)} files: "
           f"{n_wire} wire logs, {n_cache} score caches)")
     if n_wire == 0 and n_cache == 0:
-        print("  NOTE: no wire logs or score caches yet -- this is the pre-live-run state "
-              "(only input manifests / protected hashes are pinned). Re-run after the live "
-              "GPT judge pass to pin the full wire-log/score provenance.")
+        print("No wire logs or score caches found. Rebuild after scoring.")
 
 
 def main() -> None:

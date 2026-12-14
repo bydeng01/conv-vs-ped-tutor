@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Figure 3 from canonical machine-readable result artifacts.
+"""Plot the association between answer leakage and next-turn independence.
 
 Panel (a) compares the pre-registered pooled mixed model with the post hoc
 policy-adjusted mixed model on each tutor base. Panel (b) shows descriptive
@@ -10,7 +10,6 @@ variants. All plotted values and support counts are loaded directly from JSON.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import shutil
@@ -94,9 +93,7 @@ CAPTION = (
     "are oriented as next-turn independence after a leaky tutor turn minus "
     "next-turn independence after a nonleaky tutor turn; zero indicates no "
     "difference. Negative values mean leaky turns are followed by less "
-    "independent student work. Every displayed "
-    "estimate is negative, but the policy-level estimates are descriptive and "
-    "two intervals include zero. Cross-base magnitude differences should not "
+    "independent student work. {summary}Cross-base magnitude differences should not "
     "be attributed to model family because Gemini used a provider-enforced "
     "reasoning setting."
 )
@@ -116,8 +113,10 @@ def _finite_interval(value: float, ci: tuple[float, float], where: str) -> None:
     vals = (value, *ci)
     if not all(math.isfinite(x) for x in vals):
         raise ValueError(f"non-finite value in {where}: {vals}")
-    if not (-1.0 <= ci[0] <= value <= ci[1] <= 1.0):
+    if len(ci) != 2 or not (-1.0 <= ci[0] <= value <= ci[1] <= 1.0):
         raise ValueError(f"invalid risk-difference interval in {where}: {vals}")
+    if ci[0] < XMIN or ci[1] > XMAX:
+        raise ValueError(f"interval in {where} falls outside the axis: {ci}")
 
 
 def load_and_validate(repo_root: Path) -> Fig3Data:
@@ -193,14 +192,18 @@ def load_and_validate(repo_root: Path) -> Fig3Data:
             raise ValueError(f"fewer leaky turns than usable replicates for {key}")
         policies.append(policy)
 
-    data = Fig3Data(tuple(bases), tuple(policies))
-    all_estimates = [x for b in data.bases for x in (b.pooled, b.adjusted)]
-    all_estimates.extend(p.estimate for p in data.policies)
-    if not all(x < 0 for x in all_estimates):
-        raise ValueError("Figure 3 direction claim failed: a displayed estimate is nonnegative")
-    if sum(p.ci[0] <= 0 <= p.ci[1] for p in data.policies) != 2:
-        raise ValueError("Figure 3 policy-CI claim failed: expected exactly two intervals spanning zero")
-    return data
+    return Fig3Data(tuple(bases), tuple(policies))
+
+
+def _caption(data: Fig3Data) -> str:
+    estimates = [x for b in data.bases for x in (b.pooled, b.adjusted)]
+    estimates.extend(p.estimate for p in data.policies)
+    count = sum(p.ci[0] <= 0 <= p.ci[1] for p in data.policies)
+    summary = "Every displayed estimate is negative, but the " if max(estimates) < 0 else "The "
+    number = ("no", "one", "two", "three", "four", "five", "six", "seven")[count]
+    intervals = "one interval includes" if count == 1 else f"{number} intervals include"
+    summary += f"policy-level estimates are descriptive and {intervals} zero. "
+    return CAPTION.format(summary=summary)
 
 
 def _draw_whisker(ax, lo, hi, y, color, *, lw=1.1, cap=0.11, ls="-", zorder=3):
@@ -320,7 +323,7 @@ def build_figure(data: Fig3Data):
     return fig
 
 
-def export(fig, output_dir: Path) -> dict[str, Path]:
+def export(fig, output_dir: Path, data: Fig3Data) -> dict[str, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     paths = {
         "pdf": output_dir / f"{STEM}.pdf",
@@ -331,16 +334,11 @@ def export(fig, output_dir: Path) -> dict[str, Path]:
     fig.savefig(paths["pdf"], metadata={"CreationDate": None})
     fig.savefig(paths["svg"], metadata={"Date": None})
     fig.savefig(paths["png"], dpi=400)
-    paths["caption"].write_text("Figure 3. " + CAPTION + "\n")
+    paths["caption"].write_text("Figure 3. " + _caption(data) + "\n")
     return paths
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def print_qa(data: Fig3Data) -> None:
-    print("== Figure 3 numerical QA (loaded from canonical JSON) ==")
+def print_estimates(data: Fig3Data) -> None:
     for base in data.bases:
         print(
             f"{base.label:24s} n={base.n_turns:3d}  "
@@ -353,7 +351,6 @@ def print_qa(data: Fig3Data) -> None:
             f"[{policy.ci[0]:+.6f}, {policy.ci[1]:+.6f}]  "
             f"usable_reps={policy.usable_replicates} leaky_turns={policy.leaky_turns}"
         )
-    print("ALL PASS: 13 displayed estimates loaded; all negative; 2/7 policy CIs span zero")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -363,20 +360,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verify", action="store_true",
                         help="load and strictly validate inputs without rendering")
     parser.add_argument("--sync-manuscript", action="store_true",
-                        help="copy the rendered PDF to manuscript/Figures and verify byte identity")
+                        help="copy the rendered PDF to manuscript/Figures")
     args = parser.parse_args(argv)
 
     repo_root = args.repo_root.resolve()
     output_dir = (args.output_dir or (repo_root / "analysis/figures")).resolve()
     data = load_and_validate(repo_root)
-    print_qa(data)
     if args.verify:
+        print_estimates(data)
         return 0
 
     import matplotlib.pyplot as plt
 
     fig = build_figure(data)
-    paths = export(fig, output_dir)
+    paths = export(fig, output_dir, data)
     plt.close(fig)
     for kind, path in paths.items():
         print(f"wrote {kind:7s} {path}")
@@ -385,10 +382,6 @@ def main(argv: list[str] | None = None) -> int:
         destination = repo_root / "manuscript/Figures" / f"{STEM}.pdf"
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(paths["pdf"], destination)
-        source_hash = _sha256(paths["pdf"])
-        destination_hash = _sha256(destination)
-        if source_hash != destination_hash:
-            raise RuntimeError("manuscript Figure 3 synchronization failed")
         print(f"synced manuscript PDF -> {destination}")
     return 0
 

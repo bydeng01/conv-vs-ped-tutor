@@ -268,8 +268,6 @@ def main():
                   f"(n_rep={cl['n_replicates_used']}, p={cl['p_two_sided']:.3f})")
 
     print(f"\nwrote {d}/ablation_analysis.json")
-    print("DESCRIPTIVE ablation extension — reported regardless of outcome (§11). NOT the "
-          "primary, NOT the J1/J2 verdict; the frozen §10 inference is untouched.")
 
 
 if __name__ == "__main__":

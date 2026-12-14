@@ -30,13 +30,7 @@ def _patterns() -> dict[str, re.Pattern]:
     spec = importlib.util.spec_from_file_location(
         "_verify_artifact", REPO_ROOT / "artifact" / "verify_artifact.py")
     module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-    except SystemExit:
-        # The verifier runs checks at import time and exits when the archive layout is
-        # absent, which is the normal state of a clone. The pattern table is defined at
-        # module top level, so it is already bound by the time that happens.
-        pass
+    spec.loader.exec_module(module)
     return module.SENSITIVE_PATTERNS
 
 
