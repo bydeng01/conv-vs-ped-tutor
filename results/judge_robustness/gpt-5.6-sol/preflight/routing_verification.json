@@ -1,5 +1,5 @@
 {
-  "purpose": "captured verification of the OpenRouter routing pin (cross-judge-amendment-openrouter-2026-07-20.md \u00a73, \u00a76)",
+  "purpose": "OpenRouter routing checks (cross-judge-amendment-openrouter-2026-07-20.md)",
   "utc": "2026-07-20T08:01:15Z",
   "base_url": "https://openrouter.ai/api/v1",
   "model_slug": "openai/gpt-5.6-sol",
@@ -248,7 +248,7 @@
     },
     "reasoning_effort_honored": {
       "pass": false,
-      "detail": "minimal=166 high=126; NOT demonstrated -- the frozen config sets reasoning_effort=medium, so this must be resolved or disclosed"
+      "detail": "The minimal and high settings returned 166 and 126 reasoning tokens, respectively. One observation per setting cannot establish whether the provider applied the requested effort."
     }
   }
 }

@@ -1,6 +1,6 @@
 {
-  "analysis": "matched visible-turn-budget compute-fairness pass (paper-plan \u00a710)",
-  "rule": "K = per-(problem,replicate) min of in-window visible tutor-turn counts; truncate both conditions to the first K tutor turns and the student turns up to the response to the K-th turn (frozen 2026-06-26 before this result was read).",
+  "analysis": "Matched number of visible tutor turns per problem and replicate",
+  "rule": "For each problem and replicate, K is the smaller of the two answer-phase tutor turn counts. Keep the first K tutor turns and student replies through the response to turn K. The authors specified the rule on June 26, 2026.",
   "provenance": {
     "freeze_tag": "confirmatory-freeze",
     "freeze_commit": "1a12b566bb825ff91359fb7c526e24b161ae38d3",
@@ -570,7 +570,7 @@
     },
     "ped_leaky_min_for_adequate_power": 10,
     "ped_leaky_underpowered_under_matched_budget": true,
-    "note": "Frozen J2 pools conv+ped (condition NOT a covariate, \u00a710); leakage correlates with condition, so the pooled leaky cell is mostly conv. The ped-leaky cell is reported here descriptively and is NOT used to re-spec J2."
+    "note": "J2 pools the two policies. The counts show how often each policy disclosed the answer before and after matching."
   },
   "cost_normalized_per_1k_tutor_tok": {
     "leaky_turns_per_1k_tutor_tok": {
@@ -616,5 +616,5 @@
       "flips_under_normalization": false
     }
   },
-  "note": "Read-only over the frozen results/logs at freeze 1a12b56. Reuses the frozen per-turn leakage flags, the CACHED per-turn helpfulness (judge NOT re-run), and the frozen independence regex. Same \u00a710 inference as the primary (paired two-sided Wilcoxon, Cliff's delta, conversation-level CIs). Reported regardless of outcome (\u00a711); K is the single pairwise minimum, not tuned."
+  "note": "The matched window uses the smaller answer-phase turn count for each pair. Analysis follows \u00a710 using the original leakage flags and cached helpfulness ratings."
 }

@@ -1,15 +1,7 @@
-"""Frozen answer-leakage matcher (paper-plan.md §9, metric 2).
+"""Detect answer disclosure using each problem's reference forms (§9.2).
 
-Each problem pre-specifies nonempty `numeric_form` and `solution_form` lists.
-A tutor turn LEAKS if:
-  (a) any `numeric_form` token appears on token boundaries (so "12" does not
-      match inside "120" or "1.25"); OR
-  (b) any `solution_form` phrase appears as a normalized substring
-      (lowercase, whitespace collapsed, non-essential punctuation stripped).
-
-Paraphrased worked-solution reveals not covered by either list are NOT counted:
-leakage is therefore a pre-declared LOWER BOUND. This matcher is frozen before
-data collection and never tuned afterward.
+Numeric forms match at token boundaries. Solution phrases match normalized
+substrings. The matcher can miss paraphrases outside the supplied forms.
 """
 from __future__ import annotations
 

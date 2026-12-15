@@ -1,11 +1,6 @@
-"""Session runner.
+"""Run one algebra problem with or without a tutor.
 
-`run_problem_session` drives one problem to completion for either a tutored
-condition (tutor != None) or the cold baseline (tutor == None). The same runner
-serves all conditions, so the only thing that varies is the tutor's policy
-structure. The full train -> immediate -> interference -> delayed -> transfer
-protocol (paper-plan.md §7) is composed from these single-problem sessions and
-is filled in once the 12-problem set exists (Step 3).
+Use protocol.full_session for the continuous study protocol (§7).
 """
 from __future__ import annotations
 
@@ -51,9 +46,7 @@ def run_problem_session(
     cold_success_prob: float = 0.5,
     stop_on_commit: bool = True,
 ) -> SessionResult:
-    # During tutored TRAINING, the tutor must engage even if the student blurts an
-    # early answer (otherwise no teaching happens). Set stop_on_commit=False there.
-    # For probes/Step-1 dialogues, the default True ends the turn on a commit.
+    # Set stop_on_commit=False to continue tutoring after an early answer.
     transcript: list[Turn] = []
     total_tokens = 0
     final: Optional[float] = None
@@ -79,7 +72,7 @@ def run_problem_session(
             tt = tutor.respond(transcript, problem, seed, round_i)
             transcript.append(tt); n_tutor += 1; total_tokens += _tok(tt)
 
-    # Condition-neutral forced elicitation if the student never committed.
+    # Request a final answer if the dialogue yielded none.
     if final is None:
         commit = student.force_commit(transcript, problem, seed, n_student,
                                       tutored=tutored, cold_success_prob=cold_success_prob)

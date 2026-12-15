@@ -213,7 +213,7 @@ check("second pass is fully cached (no new calls)", calls_made["n"] == after_fir
 
 # ================================================================ column merge
 print("column merge fills the reserved helpfulness / helpfulness_mean columns")
-check("per_turn helpfulness defaults to None (pre-Step-6 behavior unchanged)",
+check("per_turn helpfulness defaults to None",
       all(r["helpfulness"] is None for r in M.per_turn_rows(sm)))
 hmap = {("train-1", 0): 4.5, ("train-1", 1): 4.0}
 pt = M.per_turn_rows(sm, helpfulness=hmap)

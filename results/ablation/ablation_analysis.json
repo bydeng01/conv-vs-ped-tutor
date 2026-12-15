@@ -1,6 +1,6 @@
 {
   "results_dir": "results/ablation",
-  "kind": "DESCRIPTIVE ablation extension (#5). NOT the primary; NOT part of the \u00a710 J1/J2 verdict; NEVER fed to analysis/run_inference.py.",
+  "kind": "Descriptive policy ablations, separate from the confirmatory J1/J2 tests.",
   "alpha_for_reference_only": 0.05,
   "conditions_present": [
     "cold",
@@ -639,7 +639,7 @@
         "n_replicates_used": 10,
         "wilcoxon_W": 13.5,
         "p_two_sided": 0.3125,
-        "note": "leaky-minus-nonleaky next-turn independence within each replicate, signed-rank across replicates; predicted sign is negative if leakage suppresses the next student attempt. DESCRIPTIVE, fit per condition."
+        "note": "Within each policy, compare next-turn independence after disclosure versus no disclosure. The signed-rank test uses paired replicate differences."
       }
     },
     "conv_no_final_answer": {
@@ -659,7 +659,7 @@
         "n_replicates_used": 7,
         "wilcoxon_W": 0.0,
         "p_two_sided": 0.03125,
-        "note": "leaky-minus-nonleaky next-turn independence within each replicate, signed-rank across replicates; predicted sign is negative if leakage suppresses the next student attempt. DESCRIPTIVE, fit per condition."
+        "note": "Within each policy, compare next-turn independence after disclosure versus no disclosure. The signed-rank test uses paired replicate differences."
       }
     },
     "conv_socratic": {
@@ -679,7 +679,7 @@
         "n_replicates_used": 3,
         "wilcoxon_W": 1.0,
         "p_two_sided": 0.5,
-        "note": "leaky-minus-nonleaky next-turn independence within each replicate, signed-rank across replicates; predicted sign is negative if leakage suppresses the next student attempt. DESCRIPTIVE, fit per condition."
+        "note": "Within each policy, compare next-turn independence after disclosure versus no disclosure. The signed-rank test uses paired replicate differences."
       }
     },
     "ped": {
@@ -699,7 +699,7 @@
         "n_replicates_used": 6,
         "wilcoxon_W": 0.0,
         "p_two_sided": 0.03125,
-        "note": "leaky-minus-nonleaky next-turn independence within each replicate, signed-rank across replicates; predicted sign is negative if leakage suppresses the next student attempt. DESCRIPTIVE, fit per condition."
+        "note": "Within each policy, compare next-turn independence after disclosure versus no disclosure. The signed-rank test uses paired replicate differences."
       }
     },
     "ped_no_cascade": {
@@ -719,7 +719,7 @@
         "n_replicates_used": 5,
         "wilcoxon_W": 0.0,
         "p_two_sided": 0.0625,
-        "note": "leaky-minus-nonleaky next-turn independence within each replicate, signed-rank across replicates; predicted sign is negative if leakage suppresses the next student attempt. DESCRIPTIVE, fit per condition."
+        "note": "Within each policy, compare next-turn independence after disclosure versus no disclosure. The signed-rank test uses paired replicate differences."
       }
     },
     "ped_no_gate": {
@@ -739,7 +739,7 @@
         "n_replicates_used": 7,
         "wilcoxon_W": 0.0,
         "p_two_sided": 0.015625,
-        "note": "leaky-minus-nonleaky next-turn independence within each replicate, signed-rank across replicates; predicted sign is negative if leakage suppresses the next student attempt. DESCRIPTIVE, fit per condition."
+        "note": "Within each policy, compare next-turn independence after disclosure versus no disclosure. The signed-rank test uses paired replicate differences."
       }
     },
     "ped_no_tracker": {
@@ -759,9 +759,9 @@
         "n_replicates_used": 5,
         "wilcoxon_W": 0.0,
         "p_two_sided": 0.0625,
-        "note": "leaky-minus-nonleaky next-turn independence within each replicate, signed-rank across replicates; predicted sign is negative if leakage suppresses the next student attempt. DESCRIPTIVE, fit per condition."
+        "note": "Within each policy, compare next-turn independence after disclosure versus no disclosure. The signed-rank test uses paired replicate differences."
       }
     }
   },
-  "note": "Paired by replicate id (variant - baseline). Cliff's delta + percentile bootstrap CIs are descriptive effect sizes, no NHST verdict. The coupling is fit SEPARATELY per condition and never pooled across conditions. 'No node collapses the leakage/independence separation' is an allowed, reportable result."
+  "note": "Each variant is paired with its baseline by replicate. The report gives Cliff's delta and percentile bootstrap intervals. Disclosure associations are estimated separately for each policy."
 }

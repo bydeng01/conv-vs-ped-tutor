@@ -1572,7 +1572,7 @@
       "helpfulness_conv_minus_ped": -0.9525691699604746
     }
   ],
-  "note": "Inferential tests (Wilcoxon / Cliff's delta / mixed-effects) are Week 3 (paper-plan.md \u00a710); helpfulness is filled in Step 6.",
+  "note": "The J1 preview gives the ConvTutor minus PedTutor difference within each replicate. Inferential tests are reported separately.",
   "helpfulness": {
     "judge": {
       "backend": "live",
@@ -1876,7 +1876,7 @@
     ]
   },
   "divergence": {
-    "note": "DESCRIPTIVE / exploratory extension (decisions-log 2026-06-27). Not a \u00a710 inferential test; does not change J1/J2. z-scores are standardized within this analyzed unit set; disagreement = max-min over present z-scores.",
+    "note": "Each measure is standardized across observations. Disagreement is the range of available z-scores for a turn or session.",
     "signals_present_per_turn": {
       "help": 379,
       "ped": 379,

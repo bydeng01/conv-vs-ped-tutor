@@ -79,14 +79,7 @@ def _git_head() -> str | None:
 def leakage_diagnostic(*, base_slug, backend, tutor_model, models_config, problems_path,
                        problems_sha256, repo_commit, timestamp, leak_turns, tutor_turns,
                        leak_rate, raw_log_dir, pin_record_ref) -> dict:
-    """The ConvTutor-leakage ADVISORY diagnostic for a cross-model base (paper-plan §12):
-    the FULL read (numerator/denominator/rate) plus provenance, as a SEPARATE artifact that
-    REFERENCES the immutable per-vendor pin record -- it never edits the pin. Leakage here is
-    advisory: a base whose ConvTutor does not leak is a reported finding about the base, NOT a
-    reason to tune the prompt, reselect the model, or change the config ('report, don't tune').
-
-    `backend` is recorded so a `mock` plumbing rehearsal (SYNTHETIC leak counts) can never be
-    mistaken for a real `live` gate read in this durable artifact."""
+    """Record cross-model disclosure rates separately from the model selection record."""
     return {
         "kind": "convtutor_leakage_diagnostic",
         "advisory": True, "blocking": False,
@@ -103,11 +96,7 @@ def leakage_diagnostic(*, base_slug, backend, tutor_model, models_config, proble
         "tutor_turns": tutor_turns,              # denominator
         "leak_rate": leak_rate,                  # numerator / denominator (None if no tutor turns)
         "raw_log_dir": raw_log_dir,
-        "note": ("ConvTutor leakage is ADVISORY for a cross-model base (paper-plan §12): "
-                 "recorded, NON-blocking. A base whose ConvTutor does not leak is a reported "
-                 "finding about the base -- NOT a reason to tune the prompt, reselect the model, "
-                 "or change the config. The model is pinned BEFORE this read (see pin_record_ref) "
-                 "and is never reselected after it."),
+        "note": "The model was selected before this check. Disclosure is descriptive for cross-model runs.",
     }
 
 
@@ -292,18 +281,12 @@ def main():
               f"{leak_turns}/{tutor_turns} tutor turns leak"
               + (f" = {leak_rate:.1%}" if leak_rate is not None else "")
               + " -- recorded, NON-blocking.")
-        if not leak_ok:
-            print("  -> ConvTutor leakage ABSENT/zero on this base: a REPORTED FINDING about the "
-                  "base, NOT a stop. Do not tune the prompt, reselect the model, or change the "
-                  "config (report, don't tune).")
         print(f"  diagnostic: {diag_path}  (pin record: {args.pin_record_ref or '<unset --pin-record-ref>'})")
 
     print(f"Report + transcripts: logs/{run_id}/")
     code = preflight_exit_code(backend, gates, advisory_gates)
     if code:
-        print("\nAt least one gate is CHECK -- resolve before the confirmatory run "
-              "(do NOT tune toward a result; see paper-plan §11 + RUN.md). "
-              "Exiting non-zero so an automated workflow stops here.")
+        print("Preflight failed. See experiments/RUN.md for collection requirements.")
         raise SystemExit(code)
 
 

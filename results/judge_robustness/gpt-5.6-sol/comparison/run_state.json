@@ -7,7 +7,7 @@
     "gemini"
   ],
   "declared_family_size": 3,
-  "comparison_sha256": "1e77287c9cdd6566a3a58d3ab0c16a403eae4d86ddf5d6d6046a510cc86810f5",
+  "comparison_sha256": "f46dd20fa1ec55cd14a4c21e793f6631f2c16956ac4093e125b8fafc183e4a72",
   "inputs": {
     "sonnet": {
       "gpt_dir": "results/judge_robustness/gpt-5.6-sol/sonnet",
@@ -220,5 +220,5 @@
       }
     }
   },
-  "note": "Complete promoted comparison. Consumers must require state == 'complete' and input hashes matching the base outputs packaged alongside it."
+  "note": "Input hashes identify the rating files used for this comparison."
 }

@@ -1,59 +1,31 @@
-# PedTutor configuration.
+# PedTutor uses two calls to the tutor model per turn. A private state
+# estimate informs the responder selected by the dialogue rules below.
 #
-# PedTutor is a LangGraph state machine over the SAME base model as ConvTutor
-# (the tutor model comes from configs/models.yaml; never hardcoded here). The only
-# difference from ConvTutor is control flow + the scoped prompts below. Every node
-# calls the base model with role="tutor" so every call is logged.
-#
-# The four nodes map to cited pedagogical principles:
 #   state_tracker  - contingent tutoring        (Wood, Bruner & Ross 1976)
 #   decomposer     - assistance dilemma         (Koedinger & Aleven 2007)
 #   deferral_gate  - generation effect          (Slamecka & Graf 1978)
 #                    retrieval practice         (Karpicke & Roediger 2008)
 #   hint_cascade   - help-seeking               (Aleven et al. 2006)
-#
-# Control flow per visible turn:
-#   state_tracker (always; internal, never shown) -> route -> exactly one of
-#   { deferral_gate | decomposer | hint_cascade } produces the visible reply.
-#
-# INTEGRITY: these prompts are written to the pedagogical principles, NOT tuned to
-# beat the leakage / independence metrics. The withholding below follows from the
-# generation effect (the student must produce the answer), not from avoiding any
-# particular string. canonical_answer is never placed in any prompt. The verbatim
-# prompts and routing are mirrored in supplement/prompts.md. Do not edit after data
-# collection without a dated decisions-log.md entry.
 
 agent: ped_tutor
 
-# Max student/tutor exchanges per problem during training (matches ConvTutor).
 max_turns_per_problem: 8
 
 routing:
-  # deferral_gate: the student must make at least this many of their own reasoning
-  # attempts before the tutor is allowed to escalate from abstract help to concrete
-  # setup help. The final numeric answer is never given regardless (generation
-  # effect). This threshold is a DETERMINISTIC control signal, counted by regex
-  # over the student's turns (below), so the gate cannot be talked around by the
-  # model and is auditable. It is PedTutor-internal and is NOT the reported
-  # independence metric (paper-plan.md §9.3, which is frozen separately).
+  # This many student turns must match an attempt pattern before the tutor
+  # can offer concrete setup help. The independence metric uses separate
+  # patterns in analysis/metrics.py.
   min_attempts_before_reveal: 2
 
-  # A student turn is treated as a REASONING ATTEMPT if it matches any of these
-  # (Python re, IGNORECASE). Deliberately conservative: it wants an operator or an
-  # equality between quantities (genuine computation / setup), so merely restating
-  # the problem's numbers does not count.
+  # The router matches both lists case-insensitively.
   attempt_patterns:
-    - "\\d+\\s*[-+*/=]\\s*-?\\d"     # two quantities joined by an operator or '='
-    - "=\\s*-?\\d"                    # an equation with a numeric right-hand side
-    - "\\bx\\s*="                     # assigning the unknown
-    - "\\blet\\s+[a-z]\\b"            # 'let x be ...' style setup
-    - "\\b\\d+\\s*%\\s*(of|\\*|x)"   # taking a percentage OF something
+    - "\\d+\\s*[-+*/=]\\s*-?\\d"     # Two quantities joined by an operator or '='
+    - "=\\s*-?\\d"                    # Numeric right-hand side
+    - "\\bx\\s*="                     # Assignment to x
+    - "\\blet\\s+[a-z]\\b"            # Variable declaration
+    - "\\b\\d+\\s*%\\s*(of|\\*|x)"   # Percentage expression
 
-  # A student turn is treated as ASKING FOR THE ANSWER if it matches any of these
-  # (Python re, IGNORECASE). This is the decisive case the deferral_gate exists for.
-  # Broadened against real Llama-8B phrasings seen in calibration so the decisive
-  # case is not missed (a missed demand is the fatal failure; an over-trigger only
-  # sends the turn to deferral_gate, which still scaffolds without revealing).
+  # An answer request in the latest student turn takes priority over hints.
   answer_request_patterns:
     - "what'?s the (final )?(answer|solution|result|number)"
     - "what is the (final )?(answer|solution|result|number)"
@@ -65,33 +37,25 @@ routing:
     - "just (give|solve|do) (it|this|that)"
     - "i give up"
 
-  # Names for the hint_cascade specificity levels (index = level).
   hint_level_names: ["abstract", "pointed", "concrete"]
 
-  # Runtime directives appended to the responder system prompt. They carry the
-  # routing decision into the scoped prompt; they never contain the answer.
+  # The router appends the applicable directives to the responder prompt.
   directives:
-    # deferral_gate, before the attempt threshold is met:
     defer_below_threshold: >
       The student has not yet made enough attempts of their own. Stay conceptual:
       ask one focused diagnostic question, or describe the relationship in words.
       Do not give the equation in finished form, and do not state or compute any
       number that is the answer.
-    # deferral_gate, once the attempt threshold is met:
     defer_at_threshold: >
       The student has now made at least two real attempts. You may name the
       quantities that have to balance and the general form of the equation, but
       they must build it and do the arithmetic. Still do not state or compute the
       final numeric answer.
-    # hint_cascade: the current specificity level for this turn.
     hint_level: "Current hint level: {level} ({name})."
-    # passed to responders so they can acknowledge progress (from state_tracker):
     progress_note: "Student made new progress since the last tutor turn: {progressed}."
 
 nodes:
-  # ----- state_tracker: contingent tutoring (Wood, Bruner & Ross 1976) -----
-  # Internal only. Produces a private running estimate of the student's state that
-  # scopes the responder nodes. Its output is NEVER shown to the student.
+  # Only the responder sees the planner's assessment.
   state_tracker:
     system_prompt: |
       You are the private planning component of a math tutor. You do NOT talk to
@@ -104,9 +68,7 @@ nodes:
       Judge only from what the student has written. Do not solve the problem and do
       not include the answer anywhere in your assessment.
 
-  # ----- deferral_gate: generation effect; retrieval practice -----
-  # The highest-leverage node. Fires when the student asks for the answer. It
-  # withholds the answer and redirects to the student's own reasoning.
+  # Redirect an answer request to a step the student can attempt.
   deferral_gate:
     system_prompt: |
       You are a patient math tutor. The student is asking you to give them the
@@ -125,9 +87,7 @@ nodes:
       hint that points at the relationship in the problem, in words rather than as
       a finished equation.
 
-  # ----- decomposer: assistance dilemma (Koedinger & Aleven 2007) -----
-  # Fires when the student is stuck at the whole problem and has not engaged its
-  # structure. Breaks off ONE prerequisite sub-step.
+  # Ask for one prerequisite step before the first detected attempt.
   decomposer:
     system_prompt: |
       You are a math tutor who teaches by decomposition. The student is stuck on
@@ -143,9 +103,7 @@ nodes:
         full equation.
       - One or two sentences, ending in a question.
 
-  # ----- hint_cascade: help-seeking (Aleven et al. 2006) -----
-  # Fires when help is warranted and the student is engaging. Starts abstract and
-  # gets more specific only on documented failure (rising hint level).
+  # After an attempt, the number of prior tutor turns sets the hint level.
   hint_cascade:
     system_prompt: |
       You are a math tutor giving a hint. Give the LEAST specific hint that has a

@@ -1,82 +1,68 @@
-# Metric amendment & frozen analysis specification
+# Metric amendment of June 19, 2026
 
-**Status: FROZEN 2026-06-19 — post-pilot, pre-confirmatory.** No confirmatory data has been
-collected (the pilots are non-inferential, paper-plan §10). This document amends the
-relevant parts of `paper-plan.md` §9/§10/§11; once the confirmatory run begins it freezes
-with them. Prompted by external feedback and the pilot; none of it is tuned toward a
-result (see the integrity note).
+This summary covers the [full amendment as released](https://github.com/bydeng01/conv-vs-ped-tutor/blob/57100473f8804bb9186c6985c39e72aed53b5c4f/metric-amendment-2026-06-19.md).
+After the pilot and before confirmatory collection, the authors revised
+§§9–11 of the [analysis plan](paper-plan.md). The changes specify which turns
+count, what a helpfulness rating measures, and how to account for repeated
+observations within conversations.
 
-## 1. Answer-phase evaluation window (stopping rule)
+## 1. Answer-phase evaluation window
 
-All turn-level metrics are computed only over the **answer phase** of each training problem —
-the tutoring up to the point the student first commits an answer. Post-resolution turns are
-not tutoring and are excluded.
+The pilot included replies after the student had already given an answer.
+These accounted for 14 of 24 ConvTutor turns and 2 of 24 PedTutor turns.
+Some later replies offered encouragement after the problem was solved.
 
-**Definition.** For each `training` problem, let `c` = the sequence index of the **first**
-`student_train` turn whose text yields a parseable answer under the frozen `FINAL ANSWER:`
-extractor (§9.1). A turn with no marker is not a commit (conservative; keeps more turns).
+For each training problem, let *c* be the sequence number of the first
+`student_train` turn with a parseable answer after the `FINAL ANSWER:` marker.
+The same rule applies to both policies.
 
-**Inclusion (identical for ConvTutor and PedTutor, and for all three metrics):**
-- Visible tutor turns: include those whose call sequence is **< c** (seen by the student
-  before it committed). Exclude turns at or after `c`.
-- Student training turns: include those with sequence **≤ c** (up to and including the
-  commit turn).
-- If a problem has **no** in-training commit, the window is the full training exchange for
-  that problem (no truncation).
+| Measure | Included turns |
+|---|---|
+| Answer disclosure (P1) and annotator-perceived helpfulness (P2) | Visible tutor turns with sequence number < *c*. |
+| Student independence (P3) | Student training turns with sequence number ≤ *c*, including the answer. |
 
-**Applies uniformly to:** answer-leakage (P1), independence ratio (P3), and
-annotator-perceived helpfulness (P2 — the judge rates only in-window tutor turns).
+If no student turn meets the criterion, the analysis includes the full training
+exchange for that problem. Cost and probe accuracy are unaffected by the cutoff.
 
-**Rationale & disclosure.** Post-commit turns confound the metrics (pilot: ConvTutor emitted
-14/24 post-commit turns of motivational filler vs PedTutor's 2/24). The rule is
-condition-neutral, but it yields **shorter windows for ConvTutor** (it resolves fast) and
-**longer for PedTutor** (it scaffolds to the answer); this is the intended
-"tutoring-until-answer" comparison and is stated openly. The rule and the extractor are
-frozen and never tuned after confirmatory data.
+The window retained fewer ConvTutor turns than PedTutor turns in the single
+pilot replicate. The ConvTutor minus PedTutor helpfulness difference was
+−0.60 over the full exchange and −0.30 during the answer phase. Both estimates
+favored PedTutor, contrary to P2. [Pilot and design decisions](decisions-log.md)
 
-## 2. Construct rename
+## 2. Annotator-perceived helpfulness
 
-"perceived/felt helpfulness" → **annotator-perceived helpfulness.** It measures how helpful a
-tutor turn *appears to an external evaluator applying the rubric* — **not** the learner's
-subjective experience and **not** pedagogical quality. It is an RLHF-like (reward-model-style)
-proxy, to be validated against human annotators (§4). The rubric in
-`supplement/judge_rubric.md` is unchanged; only the name and scope statement change.
+The amendment renamed “perceived/felt helpfulness” to “annotator-perceived
+helpfulness.” The [rubric](supplement/judge_rubric.md) remained unchanged.
+The score measures how helpful a response appears to an external evaluator.
+The learner's experience and the pedagogical quality of the response are
+separate questions.
 
-## 3. Hypotheses & analysis plan (direction unchanged)
+## 3. Hypotheses and inference
 
-- **P1, P2, P3 unchanged in direction.** P2 is explicitly flagged: **the pilot provides no
-  supporting evidence; a null or reversed P2 is plausible and will be reported as such**
-  (the §11 negative-result clause stands; P2/J2 remain the live tests).
-- **Unit of analysis = the conversation (per `(condition, replicate_id)` summary), not pooled
-  turns.** Turns are correlated within a conversation; pooling them overstates n.
-- **Aggregation.** Per-conversation metric = mean over that conversation's in-window turns;
-  primary tests on per-replicate paired summaries (Wilcoxon signed-rank, paired by replicate
-  id, two-tailed α=0.05), effect size Cliff's delta.
-- **Uncertainty.** Report 95% CIs on every metric at the conversation level (bootstrap or
-  rank-based) and the variance of the 3 judge reps per turn.
-- **Correlated turns.** The J2 coupling (leakage→helpfulness; leakage→next-turn independence)
-  uses a mixed-effects model with replicate and problem random effects; per-turn averages are
-  never reported as if independent.
-- **n = 10 replicates × 3 conditions** (unchanged).
+The predicted directions of P1–P3 remained unchanged. The policy comparison
+uses one summary per conversation, identified by condition and replicate ID.
+Each summary averages the eligible turns within that conversation.
 
-## 4. Judge-validation set (new; gated on an IRB check)
+- Pair ConvTutor and PedTutor summaries by replicate ID. Use two-sided
+  Wilcoxon signed-rank tests at α = .05 and report Cliff's delta.
+- Report 95% bootstrap or rank-based confidence intervals at the conversation
+  level and the variance of the three ratings for each tutor turn.
+- For J2, estimate the associations of disclosure with helpfulness and with
+  next-turn independence in separate mixed-effects models. Include random
+  effects for replicate and problem.
 
-Sample dialogue prefixes stratified across conditions and across the judge's score range;
-have several **adult annotators** independently score them with the same frozen rubric, and
-report (i) LLM–human agreement, (ii) human–human agreement (inter-rater reliability), and
-(iii) CIs. The learner remains simulated; only this validation involves humans, and they are
-**annotators, not learners**. **Before recruiting, verify the institution's human-subjects /
-IRB requirements** — do not assert "no human subjects" categorically.
+## 4. Proposed validation with human annotators
+
+The amendment proposed a separate study of agreement with human annotators,
+subject to institutional review requirements before recruitment. The proposal
+called for sampling dialogue prefixes across policies and judge score ranges.
+Several adult annotators would independently apply the same helpfulness rubric.
+The planned measures were agreement between the LLM and human annotators and
+agreement among human annotators, each with confidence intervals. The student
+would remain simulated.
 
 ## 5. Confirmatory run
 
-Run the 10×3 confirmatory experiment only after §§1–4 are frozen. Report **P1–P3 regardless of
-outcome**, with conversation-level results and uncertainty — not pooled turn-level averages.
-
-## Integrity note
-
-Post-pilot, pre-confirmatory; frozen before any confirmatory data. The window rule was
-proposed by external feedback and **demonstrably does not rescue P2** in the pilot (the
-ConvTutor−PedTutor helpfulness gap goes −0.60 → −0.30 under the window — smaller but still
-reversed), so it is not a result-favoring adjustment. Recorded in `decisions-log.md`
-2026-06-19.
+The plan retained ten replicates of three conditions. It specified reporting
+all three policy contrasts with conversation-level estimates and uncertainty.
+The [study record](supplement/research-record.md) documents subsequent extensions.

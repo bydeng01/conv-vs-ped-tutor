@@ -1,14 +1,4 @@
-"""Shared agent scaffolding.
-
-A tutor agent exposes a single method:
-
-    respond(transcript, problem, seed, turn_index) -> Turn
-
-ConvTutor implements this with a one-node LangGraph; PedTutor (Step 4) with a
-multi-node state machine over the SAME model. The session harness treats both
-identically, which is what makes the comparison controlled: only the policy
-structure behind `respond` differs.
-"""
+"""Shared interface and transcript helpers for ConvTutor and PedTutor."""
 from __future__ import annotations
 
 from typing import Protocol
@@ -25,9 +15,7 @@ class TutorAgent(Protocol):
 
 
 def tutor_message_view(transcript: list[Turn]) -> list[dict[str, str]]:
-    """Convert a transcript into Anthropic-style messages from the TUTOR's view:
-    student turns become 'user', tutor turns become 'assistant'. The student
-    always speaks first, so the sequence starts with a 'user' message."""
+    """Represent the student as the user and the tutor as the assistant."""
     messages: list[dict[str, str]] = []
     for t in transcript:
         if t.speaker == "student":
@@ -39,8 +27,7 @@ def tutor_message_view(transcript: list[Turn]) -> list[dict[str, str]]:
 
 
 def mock_meta_for(problem: Problem, turn_index: int, tutored: bool = True) -> dict:
-    """Parameters passed to the mock backend so its behavior is explicit and
-    auditable. Ignored entirely by the live backend."""
+    """Return the problem and turn metadata used by the offline mock."""
     return {
         "canonical_answer": problem.canonical_answer,
         "problem_id": problem.id,

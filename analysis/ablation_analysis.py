@@ -1,4 +1,4 @@
-"""Descriptive ablation analysis (paper-plan.md §14).
+"""Descriptive ablation analysis (paper-plan.md §14; decisions-log.md 2026-06-30).
 
 Reads metric tables containing ablation conditions and reused primary baselines:
 
@@ -159,9 +159,8 @@ def _coupling_one_condition(per_turn: list[dict], cond: str) -> dict:
             "effect_ci95": bootstrap_ci(effs) if effs.size else (None, None),
             "n_replicates_used": int(effs.size),
             "wilcoxon_W": W, "p_two_sided": p,
-            "note": "leaky-minus-nonleaky next-turn independence within each replicate, "
-                    "signed-rank across replicates; predicted sign is negative if leakage "
-                    "suppresses the next student attempt. DESCRIPTIVE, fit per condition.",
+            "note": "Within each policy, compare next-turn independence after disclosure versus "
+                    "no disclosure. The signed-rank test uses paired replicate differences.",
         },
     }
 
@@ -211,17 +210,15 @@ def main():
 
     report = {
         "results_dir": _repo_rel(d),
-        "kind": "DESCRIPTIVE ablation extension (#5). NOT the primary; NOT part of the §10 "
-                "J1/J2 verdict; NEVER fed to analysis/run_inference.py.",
+        "kind": "Descriptive policy ablations, separate from the confirmatory J1/J2 tests.",
         "alpha_for_reference_only": ALPHA,
         "conditions_present": present,
         "ablation_conditions_present": abl_present,
         "per_session_marginals_variant_minus_baseline": marginals,
         "leak_to_next_independence_coupling_per_condition": coupling,
-        "note": "Paired by replicate id (variant - baseline). Cliff's delta + percentile "
-                "bootstrap CIs are descriptive effect sizes, no NHST verdict. The coupling is "
-                "fit SEPARATELY per condition and never pooled across conditions. 'No node "
-                "collapses the leakage/independence separation' is an allowed, reportable result.",
+        "note": "Each variant is paired with its baseline by replicate. The report gives "
+                "Cliff's delta and percentile bootstrap intervals. Disclosure associations are "
+                "estimated separately for each policy.",
     }
     (d / "ablation_analysis.json").write_text(_scrub_paths(json.dumps(report, indent=2, default=str)))
 

@@ -3,32 +3,16 @@
   "epistemic_status": "post hoc judge robustness",
   "primary_judge": "Claude Opus 4.8",
   "robustness_judge": "GPT-5.6 Sol",
-  "wording_guardrails": {
-    "supported": [
-      "replicated across Claude Opus 4.8 and GPT-5.6 Sol",
-      "directionally consistent across two specified judges",
-      "judge-contingent"
-    ],
-    "forbidden": [
-      "generalizable across LLM judges",
-      "judge-independent",
-      "universally helpful",
-      "comprehensive judge validation",
-      "any human-preference or human-validity claim"
-    ],
-    "consensus_averaging": "NOT performed; both instruments are reported separately",
-    "equivalence": "a nonsignificant interaction is NOT evidence of judge invariance; no equivalence test is run without a pre-approved frozen bound"
-  },
   "same_family_flag": {
     "robustness_judge": {
       "base": "gpt",
-      "reason": "GPT-5.6 Sol (robustness judge) and the GPT-5.5 tutor share a model family; this is the arm the Sonnet+Gemini-only sensitivity removes"
+      "reason": "GPT-5.6 Sol and the GPT-5.5 tutor share a model family."
     },
     "primary_judge": {
       "base": "sonnet",
-      "reason": "Claude Opus 4.8 (primary judge) and the Claude Sonnet 4.6 tutor share a model family; a property of the original confirmatory study, disclosed for symmetry so the same-family caveat is not read as applying only to the GPT arm"
+      "reason": "Claude Opus 4.8 and the Claude Sonnet 4.6 tutor share a model family."
     },
-    "note": "Both judges have a same-family arm. The Sonnet+Gemini-only sensitivity below removes the GPT-judge family confound; the Sonnet base still carries the primary-judge (Claude) family overlap, which no reweighting removes."
+    "note": "The sensitivity analysis excludes the GPT tutor. Sonnet and Opus still share a model family."
   },
   "per_base": {
     "sonnet": {
@@ -38,7 +22,7 @@
       "same_family": false,
       "same_family_note": null,
       "same_family_primary_judge": true,
-      "same_family_primary_judge_note": "Claude Opus 4.8 (primary judge) judged the Claude Sonnet 4.6 tutor base -- same model family; a property of the original study, disclosed for symmetry",
+      "same_family_primary_judge_note": "Claude Opus 4.8 and Claude Sonnet 4.6 share a model family.",
       "instruments": {
         "helpfulness": {
           "agreement": {
@@ -78,7 +62,7 @@
             "valid_rep_rate_gpt": 1.0,
             "within_turn_rep_variance_opus": 0.032588454376163874,
             "within_turn_rep_variance_gpt": 0.01582867783985102,
-            "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+            "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
           },
           "interaction": {
             "instrument": "helpfulness",
@@ -236,7 +220,7 @@
             "valid_rep_rate_gpt": 1.0,
             "within_turn_rep_variance_opus": 0.0446927374301676,
             "within_turn_rep_variance_gpt": 0.040968342644320296,
-            "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+            "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
           },
           "interaction": {
             "instrument": "pedagogy",
@@ -400,7 +384,7 @@
             "valid_rep_rate_gpt": 1.0,
             "within_turn_rep_variance_opus": 0.0316622691292876,
             "within_turn_rep_variance_gpt": 0.005277044854881266,
-            "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+            "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
           },
           "interaction": {
             "instrument": "helpfulness",
@@ -561,7 +545,7 @@
             "valid_rep_rate_gpt": 1.0,
             "within_turn_rep_variance_opus": 0.03869832893579595,
             "within_turn_rep_variance_gpt": 0.05980650835532102,
-            "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+            "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
           },
           "interaction": {
             "instrument": "pedagogy",
@@ -739,7 +723,7 @@
             "valid_rep_rate_gpt": 1.0,
             "within_turn_rep_variance_opus": 0.008295625942684766,
             "within_turn_rep_variance_gpt": 0.008295625942684766,
-            "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+            "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
           },
           "interaction": {
             "instrument": "helpfulness",
@@ -906,7 +890,7 @@
             "valid_rep_rate_gpt": 1.0,
             "within_turn_rep_variance_opus": 0.03695324283559576,
             "within_turn_rep_variance_gpt": 0.01809954751131222,
-            "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+            "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
           },
           "interaction": {
             "instrument": "pedagogy",
@@ -1077,7 +1061,7 @@
         "valid_rep_rate_gpt": 1.0,
         "within_turn_rep_variance_opus": 0.023183488832343793,
         "within_turn_rep_variance_gpt": 0.009612666101215719,
-        "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+        "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
       }
     },
     "pedagogy": {
@@ -1118,7 +1102,7 @@
         "valid_rep_rate_gpt": 1.0,
         "within_turn_rep_variance_opus": 0.03986429177268872,
         "within_turn_rep_variance_gpt": 0.038450664404862875,
-        "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+        "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
       }
     }
   },
@@ -1161,7 +1145,7 @@
         "valid_rep_rate_gpt": 1.0,
         "within_turn_rep_variance_opus": 0.01916666666666666,
         "within_turn_rep_variance_gpt": 0.011666666666666665,
-        "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+        "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
       }
     },
     "pedagogy": {
@@ -1202,7 +1186,7 @@
         "valid_rep_rate_gpt": 1.0,
         "within_turn_rep_variance_opus": 0.04041666666666666,
         "within_turn_rep_variance_gpt": 0.028333333333333332,
-        "note": "Correlation is not agreement; the mean signed diff reports any systematic scale shift even when Spearman is high."
+        "note": "The mean signed difference measures a systematic shift in scores that can occur even with high rank correlation."
       }
     }
   },
@@ -1277,6 +1261,6 @@
       }
     ],
     "declared_family_size": 3,
-    "note": "Three separately declared families of three tests each; raw and Holm-adjusted p reported. The multiplicity denominator is the DECLARED family size, so a missing or failed test blocks the comparison instead of shrinking the correction. Do NOT infer equivalence from a nonsignificant interaction."
+    "note": "Each of the three families contains three tests. Raw and Holm-adjusted p-values are reported for complete families. The analysis did not test equivalence."
   }
 }

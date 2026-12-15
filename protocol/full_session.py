@@ -1,20 +1,10 @@
-"""Continuous protocol (paper-plan.md §7).
+"""Run training, immediate probes, interference, delayed probes and transfer (§7).
 
-One run is a single instance with the student carrying ONE conversation across
-all phases:
-
-    training (tutored)  ->  immediate (probe)  ->  interference (probe)
-                        ->  delayed (probe)    ->  transfer (probe)
-
-- Training items are tutored (tutor != None); the tutor sees the problem and the
-  current problem's dialogue. ConvTutor tutors each problem independently; the
-  STUDENT accumulates everything in its running context (the "session memory").
-- All probes are answered with NO tutor, from that carried memory. This is the
-  operational measure of in-context recoverability (paper-plan §2).
-- Cold baseline = run with tutor=None (training is also untutored).
-
-Phase labels are attached to every scored item. Scoring uses the frozen marker
-extraction; a forced commit (with one retry) guarantees a numeric answer.
+The student retains the conversation across phases. Each tutor sees only
+the current training problem and its dialogue. Probes and all problems in
+the cold condition are untutored. If the first probe response lacks a
+parseable answer, the student receives a final-answer request and up to
+one retry.
 """
 from __future__ import annotations
 
@@ -60,8 +50,7 @@ class FullSessionResult:
 
 
 class _Student:
-    """The student's single growing conversation (student POV: its replies are
-    'assistant', everything presented to it is 'user')."""
+    """Keep the student's replies as assistant messages across all phases."""
 
     def __init__(self, client: ModelClient, seed: int):
         self.client = client
@@ -100,13 +89,10 @@ class _Student:
 
 def _run_training(stu: _Student, problem: Problem, tutor, seed: int,
                   max_turns: int) -> tuple[int, int, int]:
-    """Tutored dialogue; student carries memory. Returns
-    (tutor-turn count, tutor tokens, tutor model-call count).
+    """Return visible tutor turns, tokens and model calls for one training problem.
 
-    Tutor tokens/calls are read from each tutor Turn's meta. For PedTutor a single
-    visible turn sums several internal node calls (meta['tokens'] and
-    meta['n_model_calls']); for ConvTutor it is one call. This accounting is
-    condition-neutral -- it reads the same meta fields for both tutors."""
+    The totals include private planning calls.
+    """
     stu.say_user(f"New problem to work through with your tutor:\n{problem.prompt.strip()}")
     first = stu._reply(problem, tutored=True, committing=False, tag="student_train")
     dialogue = [Turn("student", first)]

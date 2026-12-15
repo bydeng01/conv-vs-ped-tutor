@@ -249,8 +249,8 @@
     "J2_supported": false,
     "mixed_effects_available": true,
     "limitations": [
-      "leak_to_next_independence outcome is BINARY; the mixed model is a linear probability model, so its fixed effect is a risk-difference, not a log-odds. A logistic GLMM is a defensible alternative deliberately NOT substituted post-hoc (frozen \u00a710 names a mixed-effects model, family unspecified; the linear family matches the helpfulness leg and the committed spec).",
-      "J2 pools conv and ped tutor turns; leakage correlates with condition, so the fixed effect blends within- and between-condition variation. Per frozen \u00a710 condition is NOT added as a covariate; a condition-stratified check is noted as a limitation, not run as a re-spec."
+      "Next-turn independence is binary. The linear mixed model estimates a risk difference for disclosure. The analysis plan specified a mixed model but left the response distribution open.",
+      "J2 pools both tutoring policies without adjusting for policy. Disclosure rates vary by policy, so the coefficient combines within-policy and between-policy associations."
     ]
   },
   "accuracy": {
@@ -378,5 +378,5 @@
       "flips_under_normalization": false
     }
   },
-  "note": "Frozen \u00a710 plan, run post-hoc. Two-sided Wilcoxon, paired by replicate id (unit = conversation). J2 = crossed replicate+problem mixed-effects models, with a conversation-clustered signed-rank as a robustness check. Reported regardless of outcome (\u00a711); nothing tuned, dropped, or re-spec'd."
+  "note": "J1 uses two-sided Wilcoxon signed-rank tests paired by replicate. J2 uses crossed replicate and problem effects, with a conversation-clustered signed-rank test for sensitivity."
 }

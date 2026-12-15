@@ -1,7 +1,4 @@
-"""Exact-answer correctness checking (paper-plan.md §9, metric 1).
-
-Numerical equality with tolerance 1e-6. Kept tiny and dependency-free so it can
-be reused by the metrics pipeline (Step 5)."""
+"""Compare numeric answers with the reference value at tolerance 1e-6 (§9.1)."""
 from __future__ import annotations
 
 from typing import Optional

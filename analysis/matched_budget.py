@@ -291,7 +291,7 @@ def run(results_dir: Path) -> dict:
     full = json.loads((results_dir / "inference.json").read_text())
     comparison = compare(full["j1"], trunc_j1)
 
-    # §10 step-4: how thin is the ped-leaky cell once the budget is matched?
+    # Count disclosures by policy before and after matching.
     full_pt = [r for r in per_turn if r["condition"] in CONDITIONS]
     matched_cells = _cells_by_condition([{**r, "leaks": bool(r["leaks"])} for r in trunc_pt])
     full_cells = _cells_by_condition([{"condition": r["condition"], "leaks": _to_bool(r["leaks"])}
@@ -300,17 +300,16 @@ def run(results_dir: Path) -> dict:
     j2_cells = {"full_window": full_cells, "matched_budget": matched_cells,
                 "ped_leaky_min_for_adequate_power": PED_LEAKY_MIN,
                 "ped_leaky_underpowered_under_matched_budget": matched_cells["ped_leaky"] < PED_LEAKY_MIN,
-                "note": "Frozen J2 pools conv+ped (condition NOT a covariate, §10); leakage "
-                        "correlates with condition, so the pooled leaky cell is mostly conv. The "
-                        "ped-leaky cell is reported here descriptively and is NOT used to re-spec J2."}
+                "note": "J2 pools the two policies. The counts show how often each policy "
+                        "disclosed the answer before and after matching."}
 
     flagged = [k for k, v in comparison.items() if v["changed_under_matched_budget"]]
 
     report = {
-        "analysis": "matched visible-turn-budget compute-fairness pass (paper-plan §10)",
-        "rule": "K = per-(problem,replicate) min of in-window visible tutor-turn counts; "
-                "truncate both conditions to the first K tutor turns and the student turns up to "
-                "the response to the K-th turn (frozen 2026-06-26 before this result was read).",
+        "analysis": "Matched number of visible tutor turns per problem and replicate",
+        "rule": "For each problem and replicate, K is the smaller of the two answer-phase tutor "
+                "turn counts. Keep the first K tutor turns and student replies through the "
+                "response to turn K. The authors specified the rule on June 26, 2026.",
         "provenance": R._provenance(cp_session, trunc_pr),
         "realized_counts": realized_counts(cp_session),
         "matched_K_by_problem_replicate": {f"{rid}|{pid}": k for (rid, pid), k in sorted(K_map.items())},
@@ -345,9 +344,7 @@ def _k0_dropped(K_map: dict, counts: dict) -> dict:
 
 
 def _cells_by_condition(per_turn_rows: list[dict]) -> dict:
-    """Leaky / non-leaky turn counts split by condition. The frozen J2 pools conv+ped and
-    leakage correlates with condition, so this exposes how thin the ped-leaky cell is — the §10
-    step-4 concern. (J2 is NOT re-spec'd; this is descriptive disclosure only.)"""
+    """Count turns with and without disclosure for each policy."""
     out = {c: {"leaky": 0, "nonleaky": 0} for c in CONDITIONS}
     for r in per_turn_rows:
         c = r["condition"]
@@ -543,12 +540,10 @@ def main():
               f"(full window conv {fc['conv']['leaky']} / ped {fc['ped']['leaky']}); pooled "
               f"{mc['pooled']['leaky']} leaky / {mc['pooled']['nonleaky']} non-leaky.")
         if cells["ped_leaky_underpowered_under_matched_budget"]:
-            print(f"  NOTE: the ped-leaky cell is SMALL under truncation (ped_leaky={mc['ped']['leaky']} "
-                  f"< {cells['ped_leaky_min_for_adequate_power']}). The frozen J2 pools conv+ped, so the "
-                  "pooled coupling stands, but the WITHIN-ped leakage evidence is underpowered; reported "
-                  "descriptively, J2 is NOT re-spec'd (§10 step 4).")
+            print(f"  PedTutor had {mc['ped']['leaky']} disclosures after matching, below "
+                  f"the threshold of {cells['ped_leaky_min_for_adequate_power']} for a separate estimate.")
 
-    print("\n=== cost-normalized sensitivity (per 1k tutor tokens; the OTHER §10 view) ===")
+    print("\n=== cost-normalized sensitivity (per 1,000 tutor tokens) ===")
     for col, r in report["cost_normalized_per_1k_tutor_tok"].items():
         if "note" in r:
             continue

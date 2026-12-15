@@ -1,13 +1,6 @@
-"""Structured logging.
+"""Write model calls and readable transcripts under logs/<run_id>/.
 
-Two artifacts per run, under logs/<run_id>/:
-  - calls.jsonl   : one JSON object per model call (full request + response +
-                    token usage). This is the canonical record. Metrics are
-                    computed POST-HOC from these logs; nothing is recomputed on
-                    the fly (build brief, Engineering conventions).
-  - transcript_<session_id>.txt : human-readable transcript for eyeballing.
-
-Never log secrets. The API key is never written to logs.
+The metrics pipeline reads calls.jsonl for requests, replies and token counts.
 """
 from __future__ import annotations
 

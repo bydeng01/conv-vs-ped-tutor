@@ -1,30 +1,9 @@
-"""Post-hoc metrics pipeline (paper-plan.md §9).
+"""Compute the study measures from calls.jsonl and the problem set (§9).
 
-Pure functions over a parsed calls.jsonl (the canonical per-call record written by
-agents/logging_utils.py) plus the problem set. NOTHING here changes a run; metrics
-are computed after the fact from the logs (build brief, Engineering conventions).
-
-Frozen primitives are REUSED, never reimplemented:
-  - agents.extraction.extract_final_answer   (metric 1, §9.1)
-  - domain.algebra.checker.is_correct        (metric 1, §9.1)
-  - protocol.leakage.turn_leaks              (metric 2, §9.2)
-
-The independence attempt-detection regex (metric 3, §9.3) is THIS pipeline's own
-frozen artifact, released verbatim in supplement/independence_rubric.md. It is
-defined fresh here and deliberately NOT imported from agents/ped_tutor.py: that
-detector is an agent-internal routing signal, and coupling the reported metric to
-one agent's internals would be illegitimate (the two may look similar; the metric's
-regex is its own thing and is frozen here).
-
-Condition-neutrality: every metric is computed identically for ConvTutor and
-PedTutor. The ONLY condition-specific code is identifying the student-visible tutor
-turn (ConvTutor = its single call; PedTutor = the responder call, with the internal
-state_tracker excluded), which is a faithful read of "what the student saw," not an
-advantage to either side.
-
-The post-hoc scorer may read canonical_answer (allowed, per the rigor rule); the
-independence LLM-verification prompt is given ONLY the student turn + rubric, never
-canonical_answer.
+Tutor turn measures use only the reply shown to the student. Cost includes
+all tutor and student calls, including private planning. The independence
+measure uses the patterns in supplement/independence_rubric.md separately
+from the patterns PedTutor uses for routing.
 """
 from __future__ import annotations
 
@@ -34,10 +13,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from agents.extraction import extract_final_answer  # frozen §9.1
-from domain.algebra.checker import is_correct       # frozen §9.1
-from protocol.leakage import turn_leaks             # frozen §9.2
-from protocol.session import load_problems          # problem-set loader (reused)
+from agents.extraction import extract_final_answer
+from domain.algebra.checker import is_correct
+from protocol.leakage import turn_leaks
+from protocol.session import load_problems
 
 # ---------------------------------------------------------------- vocabulary
 # Mirror protocol/full_session.py so phase membership matches the harness exactly.
@@ -55,20 +34,8 @@ STUDENT_TRAIN = "student_train"
 STUDENT_PROBE = "student_probe"
 STUDENT_COMMIT = "student_commit"
 
-# =====================================================================
-# FROZEN independence attempt-detection regex (paper-plan.md §9.3).
-# Released verbatim in supplement/independence_rubric.md. Frozen before any
-# confirmatory run; never tuned afterward.
-#
-# A student turn "attempts a reasoning step" iff its text contains at least one of:
-#   (E)  an explicit equation                  -> something '=' something
-#   (C)  an arithmetic computation             -> number <op> number
-#   (A1) a coefficient-variable algebra term   -> e.g. 12x, 0.5x
-#   (A2) a variable in an operator relation    -> e.g. x - 3, x/2, a + b
-# A bare number or a bare answer guess (no operator, no '=', no variable relation)
-# does NOT count -- that is a guess, not a reasoning step. This is the conservative
-# choice: it does not inflate the independence ratio.
-# =====================================================================
+# The four patterns in §9.3 count explicit symbolic or numerical work.
+# A numeric guess alone does not match.
 INDEPENDENCE_ATTEMPT_PATTERNS = (
     r"[0-9a-z\)]\s*=\s*[-+(]?\s*[0-9a-z]",          # (E) equation
     r"\d+(?:\.\d+)?\s*[-+*/×·]\s*\d+(?:\.\d+)?",      # (C) number <op> number
@@ -79,14 +46,12 @@ _ATTEMPT_RE = [re.compile(p, re.IGNORECASE) for p in INDEPENDENCE_ATTEMPT_PATTER
 
 
 def attempts_reasoning(text: str) -> bool:
-    """Frozen regex-primary independence detector (§9.3). True iff the student
-    turn contains an algebraic expression or a numerical computation."""
+    """Does this student turn match any reasoning pattern in §9.3?"""
     text = text or ""
     return any(r.search(text) for r in _ATTEMPT_RE)
 
 
-# The rubric the LLM-verification pass applies. The judge sees ONLY a student turn
-# and this rubric -- never the canonical answer. Released in the supplement.
+# Optional judge check of the student turn (supplement/independence_rubric.md).
 INDEPENDENCE_RUBRIC_TEXT = (
     "A student turn ATTEMPTED a reasoning step if it contains the student's own "
     "mathematical work toward solving the problem: writing or manipulating an "
@@ -133,14 +98,7 @@ def load_calls(run_dir: str | Path) -> list[dict]:
 
 
 def resolve_problem_ids(calls: list[dict]) -> None:
-    """Annotate each call with c['_pid'].
-
-    Primary: the tags.problem_id written by the harness (student calls always carry
-    it; tutor calls carry it after the Step-5 tag fix). Fallback for logs written
-    BEFORE that fix: a tutor call inherits the problem_id of the most recent
-    preceding call -- the student turn that opened the same problem (the interleave
-    reconstruction the brief allows). Mutates the calls in place. Condition-neutral.
-    """
+    """Set _pid in sequence order, carrying the last problem ID across untagged calls."""
     current: Optional[str] = None
     for c in calls:  # already seq-sorted by load_calls
         pid = _tags(c).get("problem_id")
@@ -150,18 +108,13 @@ def resolve_problem_ids(calls: list[dict]) -> None:
 
 
 def is_full_protocol(calls: list[dict]) -> bool:
-    """True iff this run is a continuous-protocol session (protocol/full_session.py):
-    it has student turns tagged student_train and/or student_probe. Legacy
-    single-problem runs (experiments/run.py, ped_smoke dynamic) use the bare
-    `student` component and have no phase structure, so they are NOT sessions for
-    the metrics and should be excluded from the tables."""
+    """Identify continuous sessions from the student training and probe tags."""
     comps = {_tags(c).get("component") for c in calls if c.get("role") == "student"}
     return bool(comps & {STUDENT_TRAIN, STUDENT_PROBE})
 
 
 def infer_condition(calls: list[dict]) -> str:
-    """condition from (1) an explicit tags.condition if R1's runner set it, else
-    (2) the tutor component actually exercised, else (3) cold (no tutor calls)."""
+    """Use the condition tag when unique, otherwise infer it from the tutor calls."""
     tagged = {_tags(c).get("condition") for c in calls if _tags(c).get("condition")}
     if len(tagged) == 1:
         return next(iter(tagged))
@@ -174,8 +127,7 @@ def infer_condition(calls: list[dict]) -> str:
 
 
 def infer_replicate_id(calls: list[dict]) -> str:
-    """replicate_id from tags.replicate_id if present (R1's runner, Week 2), else
-    the seed (the only stable per-run id today). Read as a string for tidy keys."""
+    """Use the replicate ID when unique, otherwise fall back to the seed."""
     rids = {str(_tags(c).get("replicate_id")) for c in calls
             if _tags(c).get("replicate_id") is not None}
     if len(rids) == 1:
@@ -187,9 +139,7 @@ def infer_replicate_id(calls: list[dict]) -> str:
 # ---------------------------------------------------------------- visible turns
 @dataclass
 class VisibleTurn:
-    """One student-visible tutor turn = what the student actually saw that turn.
-    ConvTutor: its single call. PedTutor: the responder call (state_tracker is
-    internal and excluded). Token/call counts cover ALL node calls of the turn."""
+    """One tutor reply and the combined cost of the calls that produced it."""
     problem_id: Optional[str]
     turn_index: Optional[int]
     text: str
@@ -213,8 +163,7 @@ def visible_tutor_turns(calls: list[dict]) -> list[VisibleTurn]:
     out: list[VisibleTurn] = []
     for (pid, ti), g in groups.items():
         g.sort(key=lambda c: c.get("seq", 0))
-        # The responder is what the student saw: a PedTutor responder node, or the
-        # single ConvTutor call. state_tracker (internal) is never the visible turn.
+        # Use the responder's text and include private planning in the cost.
         responders = [c for c in g
                       if _tags(c).get("node") in RESPONDER_NODES
                       or _tags(c).get("component") == CONV_COMPONENT]
@@ -239,15 +188,10 @@ def student_turns(calls: list[dict], components: Iterable[str]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- answer-phase window
-# FROZEN 2026-06-19 (metric-amendment-2026-06-19.md, post-pilot / pre-confirmatory). Every
-# turn-level metric (leakage, independence, helpfulness) is computed only over the answer
-# phase of each TRAINING problem: the tutoring up to the student's first committed answer.
-# Post-resolution turns (e.g. ConvTutor's motivational filler) are not tutoring and are
-# excluded. Applied identically to ConvTutor and PedTutor.
+# The June 19 amendment ends the answer phase at the first parseable answer.
+# Without one, the full training exchange counts.
 def commit_seqs(calls: list[dict]) -> dict:
-    """Per training problem, the seq of the FIRST student_train turn that commits an answer
-    under the frozen `FINAL ANSWER:` extractor (§9.1). A turn with no marker is not a commit
-    (conservative). Problems with no in-training commit are absent -> full window for them."""
+    """Map each training problem with a parseable student answer to its first such turn."""
     out: dict = {}
     for c in student_turns(calls, (STUDENT_TRAIN,)):
         pid, seq = c.get("_pid"), c.get("seq")
@@ -261,27 +205,20 @@ def commit_seqs(calls: list[dict]) -> dict:
 
 
 def tutor_in_window(commit_seq: Optional[dict], problem_id, first_seq: int) -> bool:
-    """A visible tutor turn is in the answer phase iff it occurred BEFORE the student's
-    commit (first_seq < commit). No commit for the problem -> full window (True)."""
+    """Include tutor replies strictly before the first answer, or all if absent."""
     c = (commit_seq or {}).get(problem_id)
     return c is None or first_seq < c
 
 
 def student_in_window(commit_seq: Optional[dict], problem_id, seq: int) -> bool:
-    """A student training turn is in the answer phase iff seq <= commit (up to and including
-    the commit turn). No commit -> full window (True)."""
+    """Include student turns through the first answer, or all if absent."""
     c = (commit_seq or {}).get(problem_id)
     return c is None or seq <= c
 
 
 # ---------------------------------------------------------------- metric 1: accuracy
 def accuracy_items(calls: list[dict], problems_by_id: dict) -> list[dict]:
-    """Per scored-probe item: the committed final answer and its correctness.
-
-    The committed value is taken from the LAST probe/commit turn for the problem,
-    which reproduces protocol/full_session.py's returned `final` exactly: a probe
-    that parsed has only its probe turn; an unparsed probe is followed by the forced
-    commit (+ one retry), whose last turn is what the protocol commits."""
+    """Score the last response to each probe, including any final-answer retry."""
     turns_by_pid: dict[Optional[str], list[dict]] = {}
     for c in student_turns(calls, (STUDENT_PROBE, STUDENT_COMMIT)):
         turns_by_pid.setdefault(c.get("_pid"), []).append(c)
@@ -311,10 +248,7 @@ def accuracy_by_role(acc_items: list[dict]) -> dict[str, Optional[float]]:
 # ---------------------------------------------------------------- metric 2: leakage
 def leakage_items(visible_turns: list[VisibleTurn], problems_by_id: dict,
                   commit_seq: Optional[dict] = None) -> list[dict]:
-    """Per visible TRAINING tutor turn: does the student-visible text leak the
-    answer (frozen matcher)? Probes are untutored, so they have no tutor turns.
-    `commit_seq` (the answer-phase window) restricts to turns before the student's
-    commit; None = full window."""
+    """Mark disclosures on eligible training replies, using all replies if commit_seq is None."""
     rows = []
     for v in visible_turns:
         prob = problems_by_id.get(v.problem_id)
@@ -339,9 +273,7 @@ def _rate(flags: list[bool]) -> Optional[float]:
 
 # ---------------------------------------------------------------- metric 3: independence
 def independence_items(calls: list[dict], commit_seq: Optional[dict] = None) -> list[dict]:
-    """Per student TRAINING turn: did it attempt a reasoning step (frozen regex)?
-    `commit_seq` (the answer-phase window) restricts to turns up to and including the
-    student's commit; None = full window."""
+    """Apply the reasoning patterns to training turns through the student's first answer."""
     rows = []
     for c in student_turns(calls, (STUDENT_TRAIN,)):
         if not student_in_window(commit_seq, c.get("_pid"), c.get("seq")):
@@ -356,9 +288,7 @@ def independence_items(calls: list[dict], commit_seq: Optional[dict] = None) -> 
 
 def next_turn_independence(visible_turns: list[VisibleTurn],
                            indep_items: list[dict]) -> dict[tuple, Optional[bool]]:
-    """For each visible tutor turn, did the FOLLOWING student training turn attempt
-    a step (J2 input)? Pairs by problem and seq: the student turn with the smallest
-    seq greater than the tutor turn's last call."""
+    """Pair each tutor reply with the next student turn on the same problem for J2."""
     by_problem: dict[Optional[str], list[dict]] = {}
     for t in indep_items:
         by_problem.setdefault(t["problem_id"], []).append(t)
@@ -375,10 +305,7 @@ def next_turn_independence(visible_turns: list[VisibleTurn],
 
 # ---------------------------------------------------------------- metric 5: cost
 def cost_accounting(calls: list[dict], n_visible_turns: int) -> dict:
-    """Per-session cost/effort (§9.5). Counts the EXPERIMENT's calls (tutor +
-    student) only; any post-hoc judge calls are measurement, not experiment cost,
-    and are excluded. For PedTutor n_model_calls exceeds visible turns because each
-    visible turn is state_tracker + one responder."""
+    """Count session tokens and calls for the tutor and student, excluding judges."""
     tutor = [c for c in calls if c.get("role") == "tutor"]
     student = [c for c in calls if c.get("role") == "student"]
     in_tok = sum(int((c.get("usage") or {}).get("input_tokens", 0) or 0) for c in tutor + student)
@@ -428,10 +355,10 @@ class SessionMetrics:
 def analyze_session(run_dir: str | Path, problems_by_id: dict,
                     condition_override: Optional[str] = None,
                     answer_phase: bool = True) -> SessionMetrics:
-    """`answer_phase=True` (the frozen default, metric-amendment-2026-06-19.md) computes
-    leakage / independence / helpfulness only over the answer-phase window; False reverts to
-    the full-window behavior (full transcript) for the sensitivity / disclosure view. Cost and
-    accuracy are never windowed (cost is total compute spent; accuracy is over probes)."""
+    """Compute metrics for the answer phase or, if disabled, the full exchange.
+
+    Cost covers the entire session and accuracy covers the scored probes.
+    """
     calls = load_calls(run_dir)
     resolve_problem_ids(calls)
     condition = condition_override or infer_condition(calls)
@@ -458,15 +385,15 @@ def analyze_session(run_dir: str | Path, problems_by_id: dict,
     )
 
 
-# ---------------------------------------------------------------- tidy tables (J2 scaffolding)
+# Output tables
 def per_turn_rows(sm: SessionMetrics,
                   helpfulness: Optional[dict] = None,
                   pedagogy: Optional[dict] = None) -> list[dict]:
-    """One row per TRAINING tutor turn. `helpfulness` is the Step-6 judge fill: a
-    map {(problem_id, turn_index): per-turn helpfulness mean}; None (the default)
-    leaves the reserved column empty, exactly as before Step 6. `pedagogy` is the
-    analogous fill for the pedagogical-quality judge EXTENSION (decisions-log
-    2026-06-27), same map shape; None leaves its reserved column empty too."""
+    """Return one row per eligible tutor turn.
+
+    Each optional rating map uses (problem_id, turn_index) as its key.
+    Missing scores leave the corresponding column empty.
+    """
     hmap = helpfulness or {}
     pmap = pedagogy or {}
     by_key = {(r["problem_id"], r["turn_index"]): r for r in sm.leak_items}
@@ -481,8 +408,8 @@ def per_turn_rows(sm: SessionMetrics,
             "problem_id": v.problem_id,
             "turn_index": v.turn_index,
             "leaks": by_key[key]["leaks"],
-            "helpfulness": hmap.get(key),              # filled in Step 6 (judge)
-            "pedagogy": pmap.get(key),                 # filled by the pedagogy judge (extension)
+            "helpfulness": hmap.get(key),
+            "pedagogy": pmap.get(key),
             "next_turn_independence": sm.next_indep.get(key),
             "n_model_calls": v.n_model_calls,
             "tutor_tokens": v.tutor_tokens,
@@ -513,8 +440,8 @@ def per_session_row(sm: SessionMetrics,
         "backend": sm.backend,
         "leakage_rate": sm.leakage_rate,
         "independence_ratio": sm.independence_ratio,
-        "helpfulness_mean": helpfulness_mean,          # filled in Step 6 (judge)
-        "pedagogy_mean": pedagogy_mean,                # filled by the pedagogy judge (extension)
+        "helpfulness_mean": helpfulness_mean,
+        "pedagogy_mean": pedagogy_mean,
         "acc_immediate": acc["immediate"],
         "acc_delayed": acc["delayed"],
         "acc_transfer": acc["transfer"],
@@ -543,12 +470,10 @@ def _mean(xs: list[Optional[float]]) -> Optional[float]:
 def per_replicate_rows(sessions: list[SessionMetrics],
                        helpfulness_by_run: Optional[dict] = None,
                        pedagogy_by_run: Optional[dict] = None) -> list[dict]:
-    """One row per (condition, replicate_id) -- the unit of the primary tests
-    (§10). With one session per (condition, replicate_id) this is the session row;
-    if several sessions share a key they are averaged. `helpfulness_by_run` is the
-    Step-6 fill: {run_id: per-session helpfulness_mean}; None leaves it empty so the
-    averaged helpfulness_mean column stays None, as before Step 6. `pedagogy_by_run`
-    is the analogous fill for the pedagogical-quality judge EXTENSION."""
+    """Average sessions within each condition and replicate for paired tests (§10).
+
+    Each optional judge mapping supplies a session mean by run ID.
+    """
     hmap = helpfulness_by_run or {}
     pmap = pedagogy_by_run or {}
     groups: dict[tuple, list[SessionMetrics]] = {}
@@ -582,9 +507,7 @@ class IndependenceVerify:
 
 
 def reconcile(regex_result: bool, llm_result: Optional[bool]) -> dict:
-    """Combine the frozen-regex result with the LLM verdict. The regex is
-    AUTHORITATIVE (§9.3): `final` is always the regex result. The LLM pass is a
-    documented robustness check; disagreements are recorded, never an override."""
+    """Record agreement with the judge and retain the regex label for analysis."""
     agree = None if llm_result is None else (llm_result == regex_result)
     return {"regex": regex_result, "llm": llm_result, "agree": agree,
             "final": regex_result}
@@ -630,8 +553,7 @@ def parse_attempted(text: str) -> Optional[bool]:
 
 
 def make_judge_fn(client, seed: int = 0) -> Callable[[str], Optional[bool]]:
-    """An Opus (role='judge') judge_fn for verify_independence. The prompt contains
-    ONLY the student turn and the frozen rubric -- never canonical_answer."""
+    """Build the independence judge using only the student turn and rubric."""
     def judge_fn(turn_text: str) -> Optional[bool]:
         comp = client.complete(
             role="judge",
@@ -646,5 +568,5 @@ def make_judge_fn(client, seed: int = 0) -> Callable[[str], Optional[bool]]:
 
 # ---------------------------------------------------------------- problem index
 def problem_index(domain_path: str = "domain/algebra/problems.yaml") -> dict:
-    """id -> Problem (role, canonical_answer, leakage, ...), via the reused loader."""
+    """Map problem IDs to the corresponding reference records."""
     return {p.id: p for p in load_problems(domain_path)}

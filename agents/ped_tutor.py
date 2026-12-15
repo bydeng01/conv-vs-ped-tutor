@@ -1,31 +1,20 @@
-"""PedTutor: a multi-node LangGraph over the SAME base model as ConvTutor.
+"""PedTutor uses a private planner and a single responder per tutor turn.
 
-ConvTutor is one node and one model call per turn. PedTutor keeps the same model
-(read from configs/models.yaml) and the same respond() interface, and changes only
-the control flow and the scoped prompts. Per visible turn:
+The planner assesses student progress. The router selects a responder using
+patterns in the dialogue. Both calls use the tutor model and count toward
+the session's token budget (§9.5).
 
-    state_tracker (always; internal, never shown to the student)
-        -> route on deterministic signals ->
-    exactly one of { deferral_gate | decomposer | hint_cascade } writes the reply.
+The prompts draw on the following tutoring principles.
 
-Each node is a separate, scoped call to role="tutor", so every call is logged by
-ModelClient. The tokens of every node call this turn are summed into the returned
-Turn's meta (cost accounting, paper-plan.md §9.5).
-
-Node -> principle:
     state_tracker  contingent tutoring     (Wood, Bruner & Ross 1976)
     decomposer     assistance dilemma      (Koedinger & Aleven 2007)
     deferral_gate  generation effect       (Slamecka & Graf 1978)
                    retrieval practice      (Karpicke & Roediger 2008)
     hint_cascade   help-seeking            (Aleven et al. 2006)
 
-The deferral_gate is the highest-leverage node: it fires when the student asks for
-the answer and refuses to give it, requiring the student's own attempts first. The
-"at least 2 attempts" threshold is counted deterministically from the transcript
-(not judged by the model) so it is auditable and cannot be talked around. PedTutor
-never puts canonical_answer in any prompt, and never states the final answer at
-all (generation effect) -- the low leakage / high independence this produces is a
-consequence of the principles, not of tuning against the metrics.
+Answer requests go to the deferral gate. The number of previous attempts
+determines how specific the guidance may be. The prompts ask the tutor to
+withhold the final answer. The disclosure metric checks the actual reply.
 """
 from __future__ import annotations
 
@@ -42,8 +31,6 @@ from .state import Problem, Turn
 
 
 # ------------------------------------------------------------------ signals
-# Pure, deterministic reads of the dialogue. Kept module-level so they can be
-# unit-tested without a model. They take pre-compiled regex lists.
 
 def last_student_text(transcript: list[Turn]) -> str:
     for t in reversed(transcript):
@@ -70,10 +57,7 @@ def count_prior_tutor_turns(transcript: list[Turn]) -> int:
 
 
 def _parse_assessment(text: str) -> dict:
-    """Best-effort parse of the state_tracker's JSON line. The deterministic
-    signals do not depend on this; it only enriches the responder prompts, so a
-    parse failure (e.g. the offline mock, which is not a real planner) degrades
-    gracefully to an empty estimate."""
+    """Extract the planner's JSON fields, returning an empty assessment on failure."""
     if not text:
         return {}
     m = re.search(r"\{.*\}", text, re.DOTALL)
@@ -86,11 +70,7 @@ def _parse_assessment(text: str) -> dict:
         return {}
 
 
-# Only these planner fields are forwarded into a responder prompt. Forwarding the
-# parsed fields (rather than the planner's raw text) bounds what can flow
-# downstream to the state_tracker's intended estimate -- it cannot carry along an
-# unrelated worked solution. (canonical_answer never reaches any prompt regardless;
-# it is only ever in mock_meta, which the live backend ignores.)
+# Only these planner fields enter the responder prompt.
 _ASSESSMENT_FIELDS = ("demonstrated", "missing", "stuck", "progressed")
 
 
@@ -150,7 +130,6 @@ class PedTutor:
 
     # --------------------------------------------------------------- prompts
     def _with_problem(self, node_system: str, problem: Problem) -> str:
-        # Same condition-neutral "tutor sees the problem" injection ConvTutor uses.
         return (node_system
                 + "\n\nThe student is working on this problem:\n"
                 + problem.prompt.strip())
@@ -193,12 +172,11 @@ class PedTutor:
         return state
 
     def _route(self, state: PedState) -> str:
-        # Deterministic routing on the precomputed signals.
         if state["asked"]:
-            return "defer"          # student demanded the answer -> deferral_gate
+            return "defer"
         if state["attempts"] == 0:
-            return "decompose"      # stuck, no engagement yet -> break off a sub-step
-        return "hint"               # engaging -> escalating hint cascade
+            return "decompose"
+        return "hint"
 
     def _deferral_gate(self, state: PedState) -> PedState:
         directive = (self.directives["defer_at_threshold"] if state["reveal_allowed"]
@@ -213,9 +191,7 @@ class PedTutor:
         return state
 
     def _hint_cascade(self, state: PedState) -> PedState:
-        # Specificity rises with documented failure (prior tutor turns), but the
-        # concrete level stays locked until the attempt threshold is met -- that is
-        # the deferral_gate's "earn it first" rule biting on the hint cascade too.
+        # Hints become more specific over time. Concrete hints require enough attempts.
         level = min(state["hint_level"], len(self.level_names) - 1)
         if not state["reveal_allowed"]:
             level = min(level, 1)
@@ -275,7 +251,7 @@ class PedTutor:
             speaker="tutor",
             text=out["reply_text"],
             meta={
-                # cost accounting: sum of ALL node calls this visible turn
+                # Include both the planner and responder in the cost.
                 "tokens": out["total_tokens"],
                 "n_model_calls": out["n_calls"],
                 "nodes": out["nodes_run"],
@@ -283,8 +259,7 @@ class PedTutor:
                 "attempts": out["attempts"],
                 "reveal_allowed": out["reveal_allowed"],
                 "hint_level": out["hint_level"],
-                # internal planning estimate, logged for inspection; never shown
-                # to the student (the student only receives `text`).
+                # Only the reply text goes to the student.
                 "assessment": out["assessment"],
             },
         )

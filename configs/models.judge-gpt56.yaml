@@ -1,11 +1,7 @@
-# GPT-5.6 Sol robustness judge for analysis/run_cross_judge_audit.py.
-# This judge-only config is not accepted by the tutor/student runner.
-# Transport: OpenRouter, pinned by the runner to the openai upstream without fallback.
-# See cross-judge-amendment-openrouter-2026-07-20.md for the dated transport decision
-# and supplement/second-judge-transport-disclosure.md for current interpretation.
-# The returned model slug does not identify an immutable upstream deployment.
-# reasoning_effort is requested; upstream enforcement was not established.
-# A routing or model change requires a new amendment and live preflight.
+# Second judge for analysis/run_cross_judge_audit.py. The runner requests
+# OpenAI through OpenRouter with fallback disabled. Provider records do
+# not confirm the deployment version or the effective reasoning effort.
+# See supplement/second-judge-transport-disclosure.md.
 
 provider: openrouter
 providers:
@@ -16,9 +12,9 @@ providers:
 roles:
   judge:
     provider: openrouter
-    model: openai/gpt-5.6-sol   # router slug; response.model is checked against preflight
-    temperature: null           # OMITTED from the request (model's default sampling)
-    max_tokens: 2048            # sent as max_completion_tokens
-    reasoning_effort: medium    # explicit; top-level Chat Completions field
+    model: openai/gpt-5.6-sol
+    temperature: null  # Use the provider default.
+    max_tokens: 2048   # Sent as max_completion_tokens.
+    reasoning_effort: medium
 
 backend: live

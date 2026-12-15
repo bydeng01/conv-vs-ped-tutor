@@ -112,10 +112,7 @@ def main():
     if not d.is_absolute():
         d = REPO_ROOT / d
 
-    # Fail fast if the freeze tag does not resolve to a real commit: provenance must
-    # bind to an actual freeze, never silently write a null freeze_commit (a typo or a
-    # not-yet-created `crossmodel-freeze` would otherwise look extension-bound but carry
-    # no freeze evidence).
+    # An extracted archive supplies the commit explicitly.
     if args.freeze_commit is not None:
         if not re.fullmatch(r"[0-9a-fA-F]{40}", args.freeze_commit):
             raise SystemExit("--freeze-commit must be a complete 40-character hexadecimal commit")

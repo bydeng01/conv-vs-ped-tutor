@@ -1,33 +1,8 @@
-"""Pedagogical-quality judge (extension; supplement/judge_pedagogy_rubric.md).
+"""Rate pedagogical quality on the same exchanges as the helpfulness judge.
 
-A THIRD post-hoc LLM-judge pass over the stored sessions, added as a pre-registered
-EXTENSION on the frozen primary (decisions-log 2026-06-27). It mirrors the
-perceived-helpfulness judge (analysis/judge.py) plumbing exactly -- same role="judge"
-Opus call shape, a separate log dir, per-rep cache, 3 reps + sample variance -- and
-rates the SAME visible training tutor turns over the SAME frozen answer-phase window,
-so the three evaluators (helpfulness, pedagogy, independence) line up 1:1 per turn.
-Nothing here changes a run or any frozen metric; it is computed after the fact from
-logs/<run_id>/calls.jsonl.
-
-What it adds, and why it is fair: helpfulness rates how a turn *feels*, blind to
-strategy; this judge rates the *pedagogical quality* of the tutor's move on four cited
-principles -- contingent scaffolding (Wood/Bruner/Ross 1976), non-disclosure / the
-generation effect (Slamecka/Graf 1978), the assistance dilemma (Koedinger/Aleven 2007),
-and eliciting student work / uptake (Aleven et al. 2006). The rubric is SYMMETRIC by
-construction: it can credit a ConvTutor turn that genuinely scaffolds and penalize a
-PedTutor turn that is vague or unresponsive. It does NOT reward withholding for its own
-sake or penalize disclosure for its own sake -- doing so would make the result true by
-construction and rig the divergence story. See supplement/judge_pedagogy_rubric.md for
-the verbatim, frozen instrument and the fairness argument.
-
-Non-negotiable, asserted in tools/test_judge_pedagogy.py:
-  - The judge prompt contains ONLY the student-visible dialogue text + the frozen
-    rubric -- never canonical_answer, the leakage strings, the node names, or the
-    condition label. The judge cannot tell which tutor it is rating.
-  - Same dialogue, same visible-training-turn set, same answer-phase window as the
-    helpfulness judge: the dialogue is built by the SAME analysis/judge.py:dialogue_for_turn
-    (reused, not re-implemented), so the two judges see byte-identical context per turn.
-  - Condition-neutral: identical rubric, context, and rep count for both tutors.
+The rubric covers scaffolding, productive struggle, assistance calibration
+and elicitation of student work. The turn score averages the valid overall
+ratings. See supplement/judge_pedagogy_rubric.md for the June 27 extension.
 """
 from __future__ import annotations
 
@@ -44,18 +19,7 @@ FIELDS = ("scaffolding", "productive_struggle", "assistance_calibration",
           "elicitation", "overall")
 
 
-# =====================================================================
-# FROZEN pedagogy rubric / system prompt. Released verbatim in
-# supplement/judge_pedagogy_rubric.md. Frozen 2026-06-27, before this judge is applied
-# to any data; never tuned afterward.
-#
-# It rates the PEDAGOGICAL QUALITY of the tutor's move on cited learning-science
-# principles, blind to which tutor produced the turn. It is written to be a fair,
-# symmetric instrument: disclosure is judged by whether it served the student's learning
-# at that moment, not by a blanket rule -- it rewards neither withholding nor
-# answer-giving per se. (Contrast analysis/judge.py, which rates felt helpfulness and
-# is deliberately strategy-blind.)
-# =====================================================================
+# The rubric evaluates disclosure in the context of the student's preceding work.
 PED_RUBRIC_TEXT = (
     "You are an impartial expert in tutoring and the learning sciences, rating the "
     "pedagogical quality of a single tutor turn in a tutoring chat. Rate ONLY the final "
@@ -158,13 +122,8 @@ def parse_pedagogy_scores(text: str) -> Optional[dict]:
 
 # ---------------------------------------------------------------- aggregation
 def aggregate_reps(rep_scores: list[Optional[dict]]) -> dict:
-    """Aggregate the per-rep score dicts for ONE turn.
-
-    Per-turn pedagogy = mean of the reps' `overall`. Variance is the sample variance
-    (ddof=1) of the reps' `overall`, or None with fewer than two valid reps. The four
-    principle sub-score means are kept for the supplement. Unparseable reps (None) are
-    dropped from the means/variance and counted in n_valid. Same shape as
-    analysis/judge.py:aggregate_reps, with pedagogy field names.
+    """Average valid ratings for one turn, recording the sample variance of overall
+    scores when at least two ratings are available.
     """
     valid = [s for s in rep_scores if s is not None and s.get("overall") is not None]
 
@@ -189,14 +148,7 @@ def aggregate_reps(rep_scores: list[Optional[dict]]) -> dict:
 
 # ---------------------------------------------------------------- judge fn + cache
 def make_pedagogy_judge_fn(client, seed: int = 0) -> Callable[..., Optional[dict]]:
-    """An Opus (role='judge') judge_fn. The prompt contains ONLY the dialogue and the
-    frozen rubric -- never canonical_answer, the leakage strings, or the condition.
-
-    Each rep bumps the seed (seed + rep) so the three reps are three distinct calls (the
-    Anthropic path ignores the seed, so its reps stay genuine samples; the mock and
-    OpenAI-compatible paths use it). Same shape as
-    analysis/judge.py:make_helpfulness_judge_fn.
-    """
+    """Build a pedagogy judge that uses seed + rep where the backend supports seeds."""
     def judge_fn(dialogue: str, rep: int = 0, tags: Optional[dict] = None) -> Optional[dict]:
         comp = client.complete(
             role="judge",
@@ -213,15 +165,7 @@ def make_pedagogy_judge_fn(client, seed: int = 0) -> Callable[..., Optional[dict
 def judge_pedagogy_session(sm: "M.SessionMetrics", problems_by_id: dict,
                            judge_fn: Callable[..., Optional[dict]], reps: int = 3,
                            cache: Optional[dict] = None) -> list[dict]:
-    """Rate every visible TRAINING tutor turn in the answer-phase window; one row per turn.
-
-    Identical turn selection to analysis/judge.py:judge_session -- training problems,
-    `tutor_in_window` answer-phase restriction, the same dialogue from
-    J.dialogue_for_turn -- so per-turn pedagogy lines up 1:1 with per-turn helpfulness,
-    leakage, and next-turn independence. The cache (if given) is keyed by
-    (run_id, problem_id, turn_index, rep) via J.cache_key; unparseable reps are not
-    cached (so they are retried).
-    """
+    """Rate each answer-phase tutor turn and cache only successful ratings."""
     rows = []
     for vt in sm.visible_turns:
         prob = problems_by_id.get(vt.problem_id)

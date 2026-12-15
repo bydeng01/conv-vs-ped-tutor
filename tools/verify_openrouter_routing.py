@@ -1,7 +1,6 @@
 """Check the OpenRouter route used for the second judge.
 
-This live probe uses OPENROUTER_API_KEY and writes routing_verification.json
-and routing_verification.log in the judge preflight directory.
+The live probe uses OPENROUTER_API_KEY and saves routing_verification.json.
 """
 from __future__ import annotations
 
@@ -18,7 +17,6 @@ import openai
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = REPO_ROOT / "results/judge_robustness/gpt-5.6-sol/preflight"
 OUT_JSON = OUT_DIR / "routing_verification.json"
-OUT_LOG = OUT_DIR / "routing_verification.log"
 
 BASE_URL = "https://openrouter.ai/api/v1"
 SLUG = "openai/gpt-5.6-sol"
@@ -27,13 +25,7 @@ PACE = 1.5
 # Compare against the route specified in the amendment.
 FROZEN_PIN = {"provider": {"order": ["openai"], "allow_fallbacks": False}}
 
-_lines: list[str] = []
 _records: list[dict] = []
-
-
-def say(s: str = "") -> None:
-    print(s)
-    _lines.append(s)
 
 
 def _now() -> str:
@@ -64,10 +56,10 @@ def ask(client, label, extra=None, prompt="Reply with the single word: ok", max_
         if retry and "missing authentication header" in msg.lower():
             rec.update(error=f"TRANSIENT-AUTH: {msg[:160]}")
             _records.append(rec)
-            say(f"{label} returned an authentication error. Retrying once after 10 seconds.")
+            print(f"{label} returned an authentication error. Retrying once after 10 seconds.")
             time.sleep(10)
             return ask(client, label + " (retry)", extra, prompt, max_tok, effort, retry=False)
-        say(f"Authentication failed during {label}: {msg[:160]}")
+        print(f"Authentication failed during {label}: {msg[:160]}")
         _records.append(dict(rec, error=f"FATAL-AUTH: {msg[:200]}"))
         _flush()
         sys.exit(2)
@@ -95,7 +87,6 @@ def _flush() -> None:
          "utc": _now(), "base_url": BASE_URL, "model_slug": SLUG,
          "frozen_pin": FROZEN_PIN, "calls": _records, "verdicts": VERDICTS},
         indent=2) + "\n")
-    OUT_LOG.write_text("\n".join(_lines) + "\n")
 
 
 VERDICTS: dict[str, object] = {}
@@ -103,11 +94,10 @@ VERDICTS: dict[str, object] = {}
 
 def verdict(name, ok, detail):
     VERDICTS[name] = {"pass": bool(ok), "detail": detail}
-    say(f"  {'PASS' if ok else '**FAIL**'}  {name}: {detail}")
+    print(f"  {'PASS' if ok else '**FAIL**'}  {name}: {detail}")
 
 
 def main():
-    _lines.clear()
     _records.clear()
     VERDICTS.clear()
     key = os.getenv("OPENROUTER_API_KEY", "").strip()
@@ -115,7 +105,7 @@ def main():
         sys.exit("OPENROUTER_API_KEY is not set")
     client = openai.OpenAI(base_url=BASE_URL, api_key=key, max_retries=0)
 
-    say(f"OpenRouter routing verification {_now()} {SLUG}")
+    print(f"OpenRouter routing verification {_now()} {SLUG}")
     default, _, _, error = ask(client, "precondition-unpinned")
     verdict("auth_precondition", error is None, error or f"default provider {default!r}")
     if error:
@@ -146,7 +136,7 @@ def main():
 
     provider, _, _, error = probe("miscase-OpenAI",
         {"provider": {"order": ["OpenAI"], "allow_fallbacks": False}})
-    say(f"Mixed-case provider tag returned {error or provider!r}")
+    print(f"Mixed-case provider tag returned {error or provider!r}")
 
     provider, _, _, error = probe("bogus-with-fallbacks",
         {"provider": {"order": invalid, "allow_fallbacks": True}})
@@ -164,7 +154,7 @@ def main():
                  and counts["high"] > counts["minimal"])
     verdict("reasoning_effort_honored", increased, f"Reasoning tokens {counts}")
     passed = sum(v["pass"] for v in VERDICTS.values())
-    say(f"{passed}/{len(VERDICTS)} checks passed")
+    print(f"{passed}/{len(VERDICTS)} checks passed")
     _flush()
 
 

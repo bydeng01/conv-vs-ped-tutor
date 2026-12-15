@@ -1,12 +1,4 @@
-"""Offline tests for the Week-3 inferential analysis (analysis/inferential.py).
-
-Checks the pure primitives (Cliff's delta, bootstrap determinism, the paired Wilcoxon
-wrapper + verdict logic), the J1 joint-verdict rule on synthetic conversation summaries,
-and that J2's mixed-effects legs recover a planted coupling's sign/significance. No API
-key or network needed.
-
-Run:  python tools/test_inferential.py
-"""
+"""Test paired contrasts, decision rules and mixed models on synthetic data."""
 from __future__ import annotations
 
 import sys

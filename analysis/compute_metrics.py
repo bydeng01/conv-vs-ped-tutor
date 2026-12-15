@@ -1,24 +1,16 @@
-"""Compute the post-hoc metrics for one or more stored runs (paper-plan.md §9).
+"""Compute session metrics from stored model calls and algebra problems (§9).
 
-Reads only logs/<run_id>/calls.jsonl + domain/algebra/problems.yaml, and writes
-tidy tables to results/:
+The CSV files contain one row per eligible tutor turn, session, or
+condition–replicate pair. metrics_summary.json includes the descriptive
+ConvTutor minus PedTutor differences for J1. Use analysis/run_inference.py
+for the confirmatory tests.
 
-  per_turn.csv        one row per TRAINING tutor turn (J2 input; helpfulness reserved)
-  per_session.csv     one row per session (leakage, independence, accuracy, cost)
-  per_replicate.csv   one row per (condition, replicate_id) -- the unit of §10's primary tests
-  metrics_summary.json  the same, plus a non-inferential J1 paired preview
-  independence_verify.json   (only with --verify-independence) the LLM-verify pass
+To compute the regex-based measures offline, run
 
-The inferential tests (Wilcoxon, Cliff's delta, mixed-effects) are Week 3 (§10) and
-are NOT run here; the J1 preview is descriptive only (paired conv-ped differences,
-no p-values).
+    python analysis/compute_metrics.py logs/conv-* logs/ped-* logs/cold-*
 
-Usage:
-  # offline, regex-only independence (no API key needed):
-  python analysis/compute_metrics.py logs/conv-* logs/ped-* logs/cold-*
-
-  # add the independence LLM-verification pass (judge = Opus; needs ANTHROPIC_API_KEY):
-  python analysis/compute_metrics.py logs/ped-<run_id> --verify-independence
+The optional --verify-independence flag calls the judge and records agreement
+with the regex in independence_verify.json.
 """
 from __future__ import annotations
 
@@ -41,9 +33,7 @@ def _repo_path(p: str) -> Path:
 
 
 def _session_base(calls: list[dict]) -> str:
-    """The single cross-model tutor-base tag stamped on a run's calls, or 'primary' if
-    untagged. A run dir must be single-base; mixed base tags in one dir are corruption
-    and refused (the runner stamps one base per run)."""
+    """Return the run's single tutor model tag, defaulting to 'primary'."""
     found = {(c.get("tags") or {}).get("base") for c in calls}
     found.discard(None)
     if len(found) > 1:
@@ -52,9 +42,7 @@ def _session_base(calls: list[dict]) -> str:
 
 
 def _session_freeze_head(run_dir: Path) -> str | None:
-    """The freeze HEAD the run was collected at (confirmatory_meta.json freeze.head), or
-    None if absent (e.g. a non-confirmatory run). Stamped into metrics_summary so inference
-    can verify the --freeze-tag it is told actually matches where the runs were collected."""
+    """Read the collection revision for the inference script's --freeze-tag check."""
     try:
         m = json.loads((run_dir / "confirmatory_meta.json").read_text())
     except (ValueError, OSError):
@@ -76,9 +64,11 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
 
 
 def _j1_paired_preview(per_replicate: list[dict]) -> list[dict]:
-    """DESCRIPTIVE ONLY (no inference; §10 J1 is Week 3). For each replicate id with
-    both a conv and a ped row, the paired conv-ped differences in the J1 measures.
-    The predicted directions are helpfulness>0, leakage>0, independence<0."""
+    """Return ConvTutor minus PedTutor differences for each complete pair.
+
+    J1 predicts positive differences for helpfulness and disclosure and a
+    negative difference for independence.
+    """
     by_rid: dict[str, dict[str, dict]] = {}
     for r in per_replicate:
         by_rid.setdefault(r["replicate_id"], {})[r["condition"]] = r
@@ -95,7 +85,7 @@ def _j1_paired_preview(per_replicate: list[dict]) -> list[dict]:
             "replicate_id": rid,
             "leakage_conv_minus_ped": diff("leakage_rate"),
             "independence_conv_minus_ped": diff("independence_ratio"),
-            "helpfulness_conv_minus_ped": diff("helpfulness_mean"),  # None until Step 6
+            "helpfulness_conv_minus_ped": diff("helpfulness_mean"),
         })
     return out
 
@@ -178,10 +168,7 @@ def main():
     if not sessions:
         raise SystemExit("no full-protocol sessions found "
                          "(pass continuous-protocol run dirs, or --include-partial)")
-    # Cross-model mixing guard: each tutor base is analyzed SEPARATELY and never pooled
-    # (paper-plan §12). Refuse a run that spans more than one base -- a broad glob like
-    # logs/conf-* would otherwise silently average primary + GPT + Gemini cells that
-    # share replicate ids before inference. This is a guardrail, not operator discipline.
+    # Different tutor models reuse replicate IDs, so pooling would mix pairs (§12).
     if len(bases) > 1:
         raise SystemExit(
             f"REFUSING to pool multiple tutor bases in one analysis run: {sorted(bases)}. "
@@ -209,15 +196,13 @@ def main():
         "per_session": per_session,
         "per_replicate": per_replicate,
         "j1_paired_preview_DESCRIPTIVE_ONLY": _j1_paired_preview(per_replicate),
-        "note": "Inferential tests (Wilcoxon / Cliff's delta / mixed-effects) are "
-                "Week 3 (paper-plan.md §10); helpfulness is filled in Step 6.",
+        "note": "The J1 preview gives the ConvTutor minus PedTutor difference within "
+                "each replicate. Inferential tests are reported separately.",
     }
 
-    # Write the regex-primary outputs FIRST so an optional verify pass that lacks an
-    # API key cannot lose the main results.
+    # Save the base tables before any optional judge calls.
     (out_dir / "metrics_summary.json").write_text(json.dumps(summary, indent=2, default=str))
 
-    # ----- optional independence LLM-verification pass (live judge) -----
     if args.verify_independence:
         verify_out = _run_verify(sessions, args)
         summary["independence_verify"] = verify_out["aggregate"]
@@ -225,12 +210,7 @@ def main():
             json.dumps(verify_out, indent=2, default=str))
         (out_dir / "metrics_summary.json").write_text(json.dumps(summary, indent=2, default=str))
 
-    # ----- optional LLM-judge passes (helpfulness §9.4; pedagogy EXTENSION) -----
-    # Like --verify-independence: the regex-primary tables are already on disk, so a
-    # live pass that lacks the judge key fails without losing the main results. Each
-    # judge runs separately and writes its own detail json; then the reserved columns
-    # are filled IN PLACE in a SINGLE table rebuild (so running both judges keeps both
-    # fills), and the three-evaluator divergence view is written when both are present.
+    # Rebuild the tables once so a second rating cannot overwrite the first.
     h_detail = p_detail = None
     h_by_turn = h_by_run = p_by_turn = p_by_run = None
     if args.judge_helpfulness:
@@ -261,9 +241,7 @@ def main():
             summary["helpfulness"] = _judge_summary_block(h_detail, "helpfulness_mean")
         if p_detail is not None:
             summary["pedagogy"] = _judge_summary_block(p_detail, "pedagogy_mean")
-        # The three-evaluator divergence view needs all three signals, so it is written
-        # only when BOTH judges ran (the helpfulness leg comes from --judge-helpfulness);
-        # matches supplement/judge_pedagogy_rubric.md + decisions-log 2026-06-27.
+        # Divergence compares both ratings with independent student work.
         div = None
         if args.judge_pedagogy and args.judge_helpfulness:
             div = D.divergence_view(per_turn, per_session)
@@ -297,14 +275,12 @@ def main():
               f"{f(r['leakage_rate']):>6s} {f(r['independence_ratio']):>6s} "
               f"{f(r['acc_immediate']):>5s} {f(r['acc_delayed']):>5s} {f(r['acc_transfer']):>5s} "
               f"{r['tutor_tokens']:>8d} {r['n_model_calls']:>6d}")
-    print("\nInferential tests are Week 3 (§10); J1 preview in metrics_summary.json is "
-          "descriptive only. helpfulness columns are reserved for Step 6.")
+    print("\nThe J1 preview in metrics_summary.json is descriptive. "
+          "Use analysis/run_inference.py for confirmatory tests.")
 
 
 def _run_verify(sessions, args) -> dict:
-    """Run the independence LLM-verification pass with a live Opus judge. Judge
-    calls go to their own logs/<indepverify-*>/ dir (post-hoc measurement, kept out
-    of the experiment's calls.jsonl and out of the cost accounting)."""
+    """Compare judge labels with regex labels and log the judge calls separately."""
     import os
 
     from agents.config import load_models_config
@@ -312,7 +288,6 @@ def _run_verify(sessions, args) -> dict:
     from agents.model_client import ModelClient
 
     models_cfg = load_models_config(args.models)
-    # Fail fast and helpfully if the judge's API key is absent (e.g. offline/CI runs).
     judge_spec = models_cfg["roles"]["judge"]
     provider = judge_spec.get("provider") or models_cfg.get("provider") or "anthropic"
     key_env = (models_cfg.get("providers", {}).get(provider, {}).get("api_key_env")
@@ -360,17 +335,10 @@ def _judge_key_env(models_cfg) -> tuple[str, str, dict]:
 
 
 def _valid_cache_entry(v) -> bool:
-    """A reusable per-rep cache entry is {'scores': {...}} carrying exactly the
-    invariant the judges write: parse_judge_scores/parse_pedagogy_scores only
-    ever produce dicts whose values are ints 1..5 or None, with a non-None
-    'overall' (the per-turn metric; a rep without it returns None and is never
-    cached). Enforcing the full semantic invariant -- not just the dict shape --
-    means a junk payload (scores={}, overall=None/'bad'/9) can never become a
-    silent cache HIT that suppresses re-judging while aggregate_reps quietly
-    drops the rep. Sub-fields may legitimately be None (only 'overall' is
-    required by the parsers), so no exact field set is imposed: a missing and a
-    None sub-score aggregate identically. Anything invalid is dropped and
-    re-judged."""
+    """A cached rating requires an integer overall score from 1 to 5.
+
+    Each optional subscore may be missing, null, or an integer in the same range.
+    """
     def ok(x) -> bool:
         return isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 5
 
@@ -381,15 +349,7 @@ def _valid_cache_entry(v) -> bool:
 
 
 def _load_judge_cache(cache_path: Path, stamp: dict) -> dict:
-    """Load the reusable per-rep entries from <out>/*_cache.json for this stamp.
-
-    The same schema boundary as _persist_judge_cache, enforced BEFORE any paid
-    call: the blob must be a dict, its judge stamp must match, entries must be a
-    dict, and each entry must pass _valid_cache_entry. Anything malformed is
-    ignored exactly like a corrupt cache (it is repaired by the next flush) --
-    never trusted into judge_session where a wrong shape would abort the pass
-    after money was spent.
-    """
+    """Load valid ratings from a cache with matching judge settings."""
     try:
         blob = json.loads(cache_path.read_text())
     except Exception:  # noqa: BLE001 - an absent or corrupt cache is just ignored
@@ -404,40 +364,12 @@ def _load_judge_cache(cache_path: Path, stamp: dict) -> dict:
 
 def _persist_judge_cache(cache_path: Path, stamp: dict, cache: dict,
                          replace_foreign: bool = False) -> None:
-    """Atomically flush the per-rep judge cache to disk (crash-resumability).
+    """Merge cached ratings under a file lock and replace the file atomically.
 
-    Called after EVERY session (and again in a finally), not once per pass, so a
-    mid-pass death — a 429 storm outlasting the backoff, network loss, credit
-    exhaustion (QuotaExhausted), Ctrl-C, SIGKILL — forfeits at most the in-flight
-    session's paid calls; a re-run of the same command resumes from the last flush.
-    Persistence timing only: stamp, keys, and entry values are byte-identical to
-    what the single pre-fix end-of-pass write produced.
-
-    The read-merge-write-replace below is ONE critical section under an exclusive
-    flock on tmp.lock.<name> (created empty next to the cache and left behind;
-    both transient names keep the *_cache.json suffix so the results/*/ gitignore
-    rules cover them). Flushes from concurrent writers on the same out dir are
-    therefore strictly serialized, and each flush re-decides against the file it
-    actually replaces:
-      * SAME-stamp on disk -> its entries are merged into a FILE-ONLY copy of
-        `cache` before writing, so every replace is a superset of the file it
-        replaces -- no writer can discard entries another process already paid
-        for. The live in-memory `cache` is never mutated here: this run's scored
-        rows / detail / CSVs stay exactly what THIS process judged, and the
-        on-disk union only feeds future runs at startup (a single-process run
-        only ever re-reads its own last snapshot, so the merge is a no-op). For
-        a key scored by both writers the file keeps this process's rep -- either
-        is a legitimate sample from the same instrument (reps are stochastic by
-        design).
-      * FOREIGN-stamp on disk -> the flush is SKIPPED unless replace_foreign (the
-        completed-pass write): a partial pass may never clobber another
-        instrument's cache no matter when that cache appeared; only a completed
-        pass owns the file, exactly like the pre-fix end-of-pass write.
-      * absent, corrupt, or malformed (valid JSON, wrong shape) on disk ->
-        nothing recoverable; write freely, never raise mid-pass.
-    The pid-unique tmp + os.replace keeps a death mid-write from ever leaving a
-    truncated cache (the loader silently discards corrupt files, which would
-    re-pay the whole pass).
+    The current run takes precedence on duplicate keys. The merge affects only
+    the file, so the report uses the ratings from this process. A partial run
+    preserves caches with different judge settings. A completed run may replace
+    them by setting replace_foreign.
     """
     import fcntl
     import os
@@ -450,7 +382,7 @@ def _persist_judge_cache(cache_path: Path, stamp: dict, cache: dict,
         except Exception:  # noqa: BLE001 - absent or corrupt: nothing recoverable
             existing = None
         if not isinstance(existing, dict) or not isinstance(existing.get("entries"), dict):
-            existing = None  # malformed shape: equally nothing recoverable
+            existing = None
         merged = dict(cache)
         if existing is not None:
             if existing.get("judge") == stamp:
@@ -458,7 +390,7 @@ def _persist_judge_cache(cache_path: Path, stamp: dict, cache: dict,
                     if _valid_cache_entry(v):  # same boundary as _load_judge_cache
                         merged.setdefault(k, v)
             elif not replace_foreign:
-                return  # lock released by the with-block
+                return
         tmp = cache_path.with_name(f"tmp.{os.getpid()}.{cache_path.name}")
         tmp.write_text(json.dumps({"judge": stamp, "entries": merged},
                                   indent=2, default=str))
@@ -466,16 +398,11 @@ def _persist_judge_cache(cache_path: Path, stamp: dict, cache: dict,
 
 
 def _run_judge_helpfulness(sessions, args, pbi, out_dir) -> tuple:
-    """Run the perceived-helpfulness judge pass (paper-plan §9.4). Judge calls go to
-    their own logs/helpfuljudge-*/ dir (post-hoc measurement, kept out of the
-    experiment's calls.jsonl and the §9.5 cost accounting -- exactly like the
-    independence verify). Returns (by_turn, by_run, detail):
-      by_turn  {run_id: {(problem_id, turn_index): per-turn helpfulness mean}}
-      by_run   {run_id: per-session helpfulness_mean}
-      detail   full per-turn rows (reps + variance) for results/helpfulness_detail.json
-    Per-rep scores are cached in <out>/helpfulness_cache.json keyed by
-    (run_id, problem_id, turn_index, rep) so re-runs don't re-pay; the cache is
-    namespaced by the judge (backend/model/temperature) and ignored if that changes."""
+    """Score helpfulness (§9.4) and return turn means, session means and ratings.
+
+    helpfulness_cache.json stores each rating by run, problem, turn and repeat.
+    Judge calls use separate logs and do not count toward session cost.
+    """
     import os
 
     from agents.config import load_models_config
@@ -486,9 +413,7 @@ def _run_judge_helpfulness(sessions, args, pbi, out_dir) -> tuple:
     models_cfg = load_models_config(args.models)
     provider, key_env, judge_spec = _judge_key_env(models_cfg)
 
-    # The judge is part of "only the tutor changes": a reportable (live) helpfulness pass
-    # must use the SAME judge as the frozen primary, or P2 / the helpfulness leg of J2 are
-    # not comparable across bases. Enforce it here (mock is the offline plumbing path, exempt).
+    # The same primary judge scores each tutor model (§12).
     if args.judge_backend == "live":
         primary_judge = load_models_config("configs/models.yaml")["roles"]["judge"]
         if judge_spec != primary_judge:
@@ -506,9 +431,7 @@ def _run_judge_helpfulness(sessions, args, pbi, out_dir) -> tuple:
     cache_path = out_dir / "helpfulness_cache.json"
     cache = _load_judge_cache(cache_path, stamp)
 
-    # Live judge needs its key unless this is the strict released-cache path. The
-    # latter supplies a tripwire in place of a client: a missing score must abort,
-    # never become a network call or a synthetic value.
+    # Offline reconstruction stops on a cache miss.
     if (args.judge_backend == "live" and not args.offline_cache_only
             and key_env and not os.environ.get(key_env)):
         raise SystemExit(
@@ -552,14 +475,9 @@ def _run_judge_helpfulness(sessions, args, pbi, out_dir) -> tuple:
                          "helpfulness_mean": by_run[sm.run_id],
                          "n_turns": len(turn_rows), "turns": turn_rows})
     finally:
-        # judge_session mutates `cache` per rep, so even a crash part-way through a
-        # session persists every rep already scored (the rows are rebuilt free on
-        # re-run). The empty gate keeps a scoreless failure from creating a file;
-        # the helper itself refuses to replace a foreign-stamp cache mid-run.
+        # Keep completed ratings if scoring stops partway through a session.
         if cache and not args.offline_cache_only:
             _persist_judge_cache(cache_path, stamp, cache)
-    # A completed pass always owns the file -- the only write allowed to replace a
-    # foreign-stamp cache, matching the pre-resumability single end-of-pass write.
     if not args.offline_cache_only:
         _persist_judge_cache(cache_path, stamp, cache, replace_foreign=True)
     detail = {"judge": stamp, "reps": args.judge_reps,
@@ -571,13 +489,10 @@ def _run_judge_helpfulness(sessions, args, pbi, out_dir) -> tuple:
 
 
 def _run_judge_pedagogy(sessions, args, pbi, out_dir) -> tuple:
-    """Run the pedagogical-quality judge pass (EXTENSION; supplement/judge_pedagogy_rubric.md).
-    A near-exact mirror of _run_judge_helpfulness: same role='judge' Opus, the SAME
-    same-judge / reps / key guards (the pedagogy judge must be the identical judge as the
-    frozen helpfulness primary, or the divergence is not comparable across bases), judge
-    calls written to their own logs/pedjudge-*/ dir (post-hoc; out of §9.5 cost), per-rep
-    cache in <out>/pedagogy_cache.json namespaced by the judge stamp. Returns
-    (by_turn, by_run, detail) with the pedagogy fields."""
+    """Score pedagogy with the primary judge and return turn means, session means and ratings.
+
+    This rubric uses its own cache and logs. See supplement/judge_pedagogy_rubric.md.
+    """
     import os
 
     from agents.config import load_models_config
@@ -651,11 +566,9 @@ def _run_judge_pedagogy(sessions, args, pbi, out_dir) -> tuple:
                          "pedagogy_mean": by_run[sm.run_id],
                          "n_turns": len(turn_rows), "turns": turn_rows})
     finally:
-        # Mirrors _run_judge_helpfulness: persist reps scored before a mid-session
-        # crash; scoreless failures create nothing, foreign-stamp caches are safe.
+        # Keep completed ratings if scoring stops partway through a session.
         if cache and not args.offline_cache_only:
             _persist_judge_cache(cache_path, stamp, cache)
-    # A completed pass always owns the file (pre-resumability behavior).
     if not args.offline_cache_only:
         _persist_judge_cache(cache_path, stamp, cache, replace_foreign=True)
     detail = {"judge": stamp, "reps": args.judge_reps,

@@ -346,8 +346,8 @@ def agreement_metrics(records: list[dict], instrument: str, seed: int = 0) -> di
         "valid_rep_rate_gpt": _valid_rate(records, "gpt_n_valid"),
         "within_turn_rep_variance_opus": _mean_var(records, "opus_var"),
         "within_turn_rep_variance_gpt": _mean_var(records, "gpt_var"),
-        "note": "Correlation is not agreement; the mean signed diff reports any systematic "
-                "scale shift even when Spearman is high.",
+        "note": "The mean signed difference measures a systematic shift in scores that can "
+                "occur even with high rank correlation.",
     }
 
 
@@ -669,10 +669,8 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
                                            "caution")
                                           if base == SAME_FAMILY_BASE else None,
                       "same_family_primary_judge": base == PRIMARY_JUDGE_FAMILY_BASE,
-                      "same_family_primary_judge_note": ("Claude Opus 4.8 (primary judge) judged "
-                                           "the Claude Sonnet 4.6 tutor base -- same model "
-                                           "family; a property of the original study, disclosed "
-                                           "for symmetry")
+                      "same_family_primary_judge_note": ("Claude Opus 4.8 and Claude Sonnet 4.6 share a "
+                                                         "model family.")
                                           if base == PRIMARY_JUDGE_FAMILY_BASE else None,
                       "instruments": {}}
         for inst in INSTRUMENTS:
@@ -709,17 +707,13 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
         "same_family_flag": {
             "robustness_judge": {
                 "base": SAME_FAMILY_BASE,
-                "reason": "GPT-5.6 Sol (robustness judge) and the GPT-5.5 tutor share a model "
-                          "family; this is the arm the Sonnet+Gemini-only sensitivity removes"},
+                "reason": "GPT-5.6 Sol and the GPT-5.5 tutor share a model family."},
             "primary_judge": {
                 "base": PRIMARY_JUDGE_FAMILY_BASE,
-                "reason": "Claude Opus 4.8 (primary judge) and the Claude Sonnet 4.6 tutor share "
-                          "a model family; a property of the original confirmatory study, "
-                          "disclosed for symmetry so the same-family caveat is not read as "
-                          "applying only to the GPT arm"},
-            "note": "Both judges have a same-family arm. The Sonnet+Gemini-only sensitivity "
-                    "below removes the GPT-judge family confound; the Sonnet base still carries "
-                    "the primary-judge (Claude) family overlap, which no reweighting removes.",
+                "reason": "Claude Opus 4.8 and the Claude Sonnet 4.6 tutor share a model "
+                          "family."},
+            "note": "The sensitivity analysis excludes the GPT tutor. Sonnet and Opus still "
+                    "share a model family.",
         },
         "per_base": per_base,
         "overall_pooled_descriptive": overall,
@@ -747,8 +741,7 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
         "declared_family_size": DECLARED_FAMILY_SIZE,
         "comparison_sha256": _sha256_file(out_dir / COMPARISON_FILE),
         "inputs": inputs_after,
-        "note": "Complete promoted comparison. Consumers must require state == 'complete' and "
-                "input hashes matching the base outputs packaged alongside it."})
+        "note": "Input hashes identify the rating files used for this comparison."})
     return report
 
 
@@ -778,10 +771,9 @@ def _holm_families(pairs, per_base) -> dict:
         fam_b: holm(leak_ix, family_name=fam_b),
         fam_c: holm(cond_ix, family_name=fam_c),
         "declared_family_size": DECLARED_FAMILY_SIZE,
-        "note": "Three separately declared families of three tests each; raw and Holm-adjusted "
-                "p reported. The multiplicity denominator is the DECLARED family size, so a "
-                "missing or failed test blocks the comparison instead of shrinking the "
-                "correction. Do NOT infer equivalence from a nonsignificant interaction.",
+        "note": "Each of the three families contains three tests. Raw and Holm-adjusted "
+                "p-values are reported for complete families. The analysis did not test "
+                "equivalence.",
     }
 
 

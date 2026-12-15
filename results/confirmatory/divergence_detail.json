@@ -1,5 +1,5 @@
 {
-  "note": "DESCRIPTIVE / exploratory extension (decisions-log 2026-06-27). Not a \u00a710 inferential test; does not change J1/J2. z-scores are standardized within this analyzed unit set; disagreement = max-min over present z-scores.",
+  "note": "Each measure is standardized across observations. Disagreement is the range of available z-scores for a turn or session.",
   "signals_present_per_turn": {
     "help": 358,
     "ped": 358,

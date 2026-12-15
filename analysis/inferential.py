@@ -1,22 +1,8 @@
-"""Confirmatory inferential analysis (paper-plan.md §10) — the FROZEN analysis plan, run
-post-hoc over the compute_metrics output tables (per_replicate.csv, per_session.csv,
-per_turn.csv). Nothing here changes a frozen metric, window, or rubric; it only runs the
-pre-registered tests on the already-computed conversation summaries.
+"""Confirmatory tests of tutoring policies and answer disclosure (paper-plan.md §§10–11).
 
-Implements §10 exactly:
-  - J1: paired Wilcoxon signed-rank (two-tailed, alpha=0.05, paired by replicate id) on
-    leakage (conv>ped), annotator-perceived helpfulness (conv>ped — the live test, P2),
-    and independence (ped>conv); Cliff's delta effect size; conversation-level bootstrap
-    95% CIs; the joint verdict (§11: P1 & P3 separate, P2 significant, J2 holds).
-  - J2: the frozen §10 mixed-effects coupling (leakage -> helpfulness; leakage ->
-    next-turn independence) with CROSSED replicate AND problem random intercepts
-    (paper-plan §10; metric-amendment §3). A conversation-clustered two-stage
-    signed-rank is also reported as a dependency-light robustness check.
-  - Accuracy (secondary): per-condition per-role means + CIs, NO NHST (§4 S1).
-  - Cost-normalized sensitivity: the J1 contrasts on per-1k-tutor-token outcomes; a
-    marginal whose direction/significance flips under normalization is flagged (§10).
-
-Outcome interpretation follows paper-plan.md §11.
+J1 compares the policies on each paired replicate. J2 estimates the association
+of disclosure with helpfulness and next-turn independence across tutor turns.
+Accuracy is descriptive. The cost analysis compares rates per 1,000 tutor tokens.
 """
 from __future__ import annotations
 
@@ -56,10 +42,11 @@ def bootstrap_ci(values, stat=np.mean, n_boot: int = 10000, alpha: float = ALPHA
 
 
 def paired_test(conv, ped, predicted_sign: int) -> dict:
-    """Paired conv-ped comparison on conversation summaries: two-sided Wilcoxon
-    signed-rank (exact for small n with no ties), Cliff's delta on the two groups, and a
-    bootstrap CI on the mean paired difference. `predicted_sign` is +1 (conv>ped) or -1
-    (ped>conv). 'significant' = two-sided p<alpha AND the observed direction matches."""
+    """Compare ConvTutor and PedTutor with a two-sided paired signed-rank test.
+
+    The bootstrap resamples paired differences. Cliff's delta compares the two
+    groups. A predicted effect requires p < ALPHA and the expected sign.
+    """
     conv = np.asarray(conv, float)
     ped = np.asarray(ped, float)
     diffs = conv - ped
@@ -123,8 +110,7 @@ def j1(per_replicate: list[dict]) -> dict:
         res["n_replicates"] = len(rids)
         out[label[col]] = res
     p1, p2, p3 = out["P1_leakage"], out["P2_helpfulness"], out["P3_independence"]
-    # §11: joint coupling J1 is supported only if P1 & P3 separate (manipulation checks)
-    # AND P2 is significant in the predicted direction. (J2 is added by the caller.)
+    # J1 requires all three differences to be significant in the predicted direction.
     out["joint_J1"] = {
         "P1_separates": p1["significant_in_predicted_direction"],
         "P3_separates": p3["significant_in_predicted_direction"],
@@ -140,12 +126,11 @@ def j1(per_replicate: list[dict]) -> dict:
 # ------------------------------------------------------------------ J2
 def _cluster_summary(df: pd.DataFrame, outcome: str, predicted_sign: int,
                      group: str = "replicate_id") -> dict:
-    """Two-stage conversation-clustered test (scipy-only): within each replicate compute
-    the leaky-minus-non-leaky effect on `outcome`, then a two-sided Wilcoxon signed-rank
-    across the replicate-level effects. The replicate (conversation) is the unit — no turn
-    pooling (§10). Predicted sign is on (leaky - nonleaky): helpfulness +1, next-turn
-    independence -1. Robust and dependency-light; reported as the operative J2 test when
-    the canonical statsmodels mixed model can't run here."""
+    """Test disclosure contrasts across replicates with a two-sided signed-rank test.
+
+    Each replicate contributes one mean difference if it includes both turns
+    that disclose the answer and turns that withhold it.
+    """
     effs = []
     for _, sub in df.groupby(group):
         lk = sub[sub["leaks_i"] == 1][outcome]
@@ -172,22 +157,16 @@ def _cluster_summary(df: pd.DataFrame, outcome: str, predicted_sign: int,
             "significant_in_predicted_direction": bool(p < ALPHA and dir_ok)}
 
 
-# The frozen §10 / metric-amendment §3 J2 model uses CROSSED random intercepts for
-# replicate AND problem. statsmodels expresses crossed REs as variance components over a
-# single dummy group. A short optimizer sequence is tried so a variance component pinned
-# at the zero boundary (common with the binary independence outcome) still yields a
-# converged fit. The pinned analysis passes this fixed sequence to statsmodels, which
-# tries the methods in order until convergence. Exact estimates can vary slightly across
-# optimizers; in separately checked GPT fits, the coefficient's sign and inferential
-# conclusion were unchanged.
+# With small variance components an optimizer can stop near the zero boundary.
+# statsmodels tries these methods in order until one converges.
 J2_OPTIMIZERS = ["lbfgs", "bfgs", "cg", "powell"]
 
 
 def _crossed_mixedlm(df: pd.DataFrame, outcome: str, predicted_sign: int) -> dict:
-    """Canonical §10 J2 mixed-effects model: `outcome ~ leaks_i` with crossed replicate
-    AND problem random intercepts. Returns an availability note instead of raising if
-    statsmodels can't import (so the rest of the analysis still runs; the operative test
-    then falls back to the conversation-clustered signed-rank)."""
+    """Fit a disclosure effect with crossed replicate and problem intercepts.
+
+    The caller uses the signed-rank result if the fit returns no coefficient.
+    """
     try:
         import statsmodels.formula.api as smf
     except Exception as e:  # noqa: BLE001
@@ -241,10 +220,11 @@ def _leg(df: pd.DataFrame, outcome: str, predicted_sign: int) -> dict:
 
 
 def j2(per_turn: list[dict]) -> dict:
-    """Per-turn coupling J2: leakage -> helpfulness (predicted +) and leakage -> next-turn
-    independence (predicted -). Operative test is the conversation-clustered two-stage
-    signed-rank; the canonical §10 mixed-effects model is also attempted and reported when
-    statsmodels is importable."""
+    """Test whether disclosure predicts higher helpfulness and less independent work.
+
+    For each outcome the mixed model takes precedence over the replicate-level
+    signed-rank test when the fit returns a coefficient.
+    """
     df = pd.DataFrame(per_turn)
     def _b(x):
         s = str(x).lower()
@@ -260,17 +240,13 @@ def j2(per_turn: list[dict]) -> dict:
         and out["leak_to_next_independence"]["operative_significant_in_predicted_direction"])
     out["mixed_effects_available"] = bool(out["leak_to_helpfulness"]["mixed_effects"].get("available")
                                           and "coef" in out["leak_to_helpfulness"]["mixed_effects"])
-    # §10 forbids re-spec'ing to move a p-value; concerns are disclosed, not re-modeled.
     out["limitations"] = [
-        "leak_to_next_independence outcome is BINARY; the mixed model is a linear "
-        "probability model, so its fixed effect is a risk-difference, not a log-odds. A "
-        "logistic GLMM is a defensible alternative deliberately NOT substituted post-hoc "
-        "(frozen §10 names a mixed-effects model, family unspecified; the linear family "
-        "matches the helpfulness leg and the committed spec).",
-        "J2 pools conv and ped tutor turns; leakage correlates with condition, so the "
-        "fixed effect blends within- and between-condition variation. Per frozen §10 "
-        "condition is NOT added as a covariate; a condition-stratified check is noted as "
-        "a limitation, not run as a re-spec.",
+        "Next-turn independence is binary. The linear mixed model estimates a risk "
+        "difference for disclosure. The analysis plan specified a mixed model but "
+        "left the response distribution open.",
+        "J2 pools both tutoring policies without adjusting for policy. Disclosure "
+        "rates vary by policy, so the coefficient combines within-policy and "
+        "between-policy associations.",
     ]
     return out
 
@@ -297,8 +273,7 @@ def accuracy(per_replicate: list[dict]) -> dict:
 
 # ------------------------------------------------------------------ cost-normalized
 def cost_normalized(per_session: list[dict], j1_result: dict) -> dict:
-    """Re-run the count-based marginals per 1k tutor tokens (§10 compute-fairness). Flag a
-    marginal whose significance/direction differs from the raw J1."""
+    """Compare counts per 1,000 tutor tokens with the corresponding J1 results."""
     out = {}
     spec = {"leaky_turns_per_1k_tutor_tok": ("P1_leakage", +1),
             "independent_turns_per_1k_tutor_tok": ("P3_independence", -1)}
@@ -317,8 +292,7 @@ def cost_normalized(per_session: list[dict], j1_result: dict) -> dict:
 
 # ------------------------------------------------------------------ §11 verdict roll-up
 def _leg_effect(leg: dict) -> tuple[str, float | None]:
-    """Effect string + p for a J2 leg: the canonical mixed model when it ran, else the
-    conversation-clustered signed-rank (so the table never silently drops a leg)."""
+    """Return the J2 estimate and p-value for the selected method."""
     me = leg["mixed_effects"]
     if me.get("available") and "coef" in me:
         return (f"mixed coef {me['coef']:+.3f} 95% CI [{me['ci95'][0]:+.3f}, {me['ci95'][1]:+.3f}]",
@@ -329,16 +303,11 @@ def _leg_effect(leg: dict) -> tuple[str, float | None]:
 
 
 def verdict(j1_result: dict, j2_result: dict | None) -> list[dict]:
-    """The §11 plain-language verdict for every pre-registered claim, reported regardless
-    of outcome (no file-drawer). Manipulation checks (P1, P3) that fail to separate are
-    'inconclusive' (uninterpretable, not falsified — §11); the live test P2 that is
-    null/reversed is 'not supported' (the §11 negative result); J1 needs all three
-    directions with P2 significant; J2 (headline) needs both coupling legs. Effect sizes
-    and CIs are carried through verbatim — nothing is re-derived here."""
+    """Apply the decision rules in §11 to the J1 and J2 estimates."""
     def marg(key, claim, manip):
         r = j1_result[key]
         sig = r["significant_in_predicted_direction"]
-        # a failed manipulation check is 'inconclusive'; a failed live test is 'not supported'
+        # An inconclusive manipulation check has a separate label.
         v = "supported" if sig else ("inconclusive" if manip else "not supported")
         return {"claim": claim, "verdict": v,
                 "effect": f"Cliff's delta {r['cliffs_delta_conv_vs_ped']:+.2f}",

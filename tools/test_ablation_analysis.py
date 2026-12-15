@@ -153,8 +153,8 @@ def test_main_guards_and_output():
     abl = _write_dir(_session_rows(), _turn_rows())
     check("ablation dir runs (no refusal)", not _main_exits(abl))
     rep = json.loads((abl / "ablation_analysis.json").read_text())
-    check("json is labeled DESCRIPTIVE / not the J1/J2 verdict",
-          "DESCRIPTIVE" in rep["kind"] and "run_inference" in rep["kind"])
+    check("report separates descriptive ablations from J1/J2",
+          "descriptive" in rep["kind"].lower() and "J1/J2" in rep["kind"])
     check("json reports the ablation conditions present",
           set(rep["ablation_conditions_present"]) == {"ped_no_gate", "conv_socratic"})
     check("json carries the per-condition coupling (keyed by condition, not pooled)",

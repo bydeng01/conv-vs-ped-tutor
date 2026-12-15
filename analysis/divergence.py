@@ -1,23 +1,8 @@
-"""Descriptive comparison of three evaluators, added June 27, 2026.
+"""Compare helpfulness, pedagogy and independent work by turn and session.
 
-Lines up the three post-hoc evaluators of the visible training tutor turns -- generic
-**helpfulness** (analysis/judge.py, §9.4), **pedagogical quality** (analysis/judge_pedagogy.py,
-the extension), and student **independence** (§9.3) -- and shows, per turn and per session,
-where they AGREE and where they DIVERGE. The divergence is the substance of the J2 story:
-the helpfulness signal can rate a turn high exactly where pedagogy and next-turn independence
-rate it low.
-
-This is DESCRIPTIVE / exploratory only. It is NOT a new inferential test and does not touch
-the frozen §10 J1/J2 analysis or any frozen metric. It standardizes (z-scores) each signal
-across the analyzed units so the three different scales are comparable, reports the per-unit
-spread ("disagreement"), pairwise agreement (Pearson + Spearman rank), and the turns/sessions
-where the evaluators most disagree.
-
-Inputs are the tidy rows compute_metrics already builds:
-  - per_turn:    helpfulness, pedagogy, next_turn_independence (True/False/None)
-  - per_session: helpfulness_mean, pedagogy_mean, independence_ratio
-A signal whose column is entirely empty (e.g. helpfulness when --judge-helpfulness was not
-run) simply drops out; disagreement is computed over whatever signals are present (>=2).
+Standardize each measure across the available observations. For each observation
+with at least two measures, report the range of its standardized scores.
+Compute Pearson and Spearman correlations for each pair of measures.
 """
 from __future__ import annotations
 
@@ -168,10 +153,8 @@ def divergence_view(per_turn: list[dict], per_session: list[dict],
                 for key, lab in signals}
 
     return {
-        "note": ("DESCRIPTIVE / exploratory extension (decisions-log 2026-06-27). Not a "
-                 "§10 inferential test; does not change J1/J2. z-scores are standardized "
-                 "within this analyzed unit set; disagreement = max-min over present "
-                 "z-scores."),
+        "note": ("Each measure is standardized across observations. Disagreement is the range "
+                 "of available z-scores for a turn or session."),
         "signals_present_per_turn": _present(per_turn, TURN_SIGNALS),
         "signals_present_per_session": _present(per_session, SESSION_SIGNALS),
         "per_turn_agreement": pairwise_agreement(per_turn, TURN_SIGNALS),

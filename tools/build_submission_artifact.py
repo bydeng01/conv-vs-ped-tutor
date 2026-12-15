@@ -1,6 +1,7 @@
 """Build the deterministic analysis archive.
 
-The archive includes the three confirmatory transcript sets and cached judge scores.
+The archive includes ignored GPT/Gemini logs and judge-score caches, which
+``git archive`` would omit.
 
 Run:
   python tools/build_submission_artifact.py
@@ -174,11 +175,7 @@ def live_gpt_artifacts(jr: Path) -> list[Path]:
     Temporary files and excluded filesystem metadata do not enter the payload."""
     if not jr.is_dir():
         return []
-    # The scan applies the same exclusions as acceptable(): a file this builder would never
-    # package can never be evidence that requires a manifest. Without this, a Finder-created
-    # .DS_Store in a provenance-free pre-live base read as an unpinned paid artifact, and the
-    # refusal's own remedy (build the manifest) would have manufactured the forbidden
-    # pre-live-manifest state.
+    # Only files eligible for packaging count as scoring evidence.
     files = [p for p in jr.rglob("*")
              if p.is_file() and not p.is_symlink() and not _transient(p, jr)
              and p.name not in EXCLUDED_NAMES
@@ -207,13 +204,7 @@ def live_gpt_artifacts(jr: Path) -> list[Path]:
 
 
 def verify_wire_manifest(manifest: Path, jr_payload: list[Path]) -> list[str]:
-    """The wire/score manifest must be CURRENT before it may license packaging.
-
-    `manifest.is_file()` used to be the whole check, which fails both ways: a stale manifest
-    (built before a later scoring pass, or before a sweep) packages cleanly and then fails
-    verification after extraction; and a manifest that OMITS newer live files licenses exactly
-    the unpinned-score packaging it exists to prevent. Every entry must exist with a matching
-    hash, and every judge-robustness payload file must be an entry."""
+    """Check both the digests and the coverage of the second-judge files."""
     problems = []
     entries: dict[str, str] = {}
     try:
@@ -302,12 +293,7 @@ def collect_payload() -> list[Path]:
     if len(raw_dirs) != n_expected:
         raise SystemExit(f"expected {n_expected} confirmatory run directories, found {len(raw_dirs)}")
 
-    # If the live second-judge layer is being packaged, its wire/score manifest is MANDATORY --
-    # shipping GPT scores that nothing pins would make them unverifiable in the artifact. And a
-    # manifest that merely EXISTS licenses nothing: it must be current (every entry present and
-    # hash-matching) and complete (every judge-robustness payload file pinned), or the built
-    # archive would fail verification after extraction -- or worse, verify with live scores
-    # unpinned.
+    # Verify the score and request records before writing the archive.
     jr = REPO_ROOT / "results" / "judge_robustness"
     if jr.is_dir():
         manifest = REPO_ROOT / "gpt-judge-wire-log-manifest.sha256"

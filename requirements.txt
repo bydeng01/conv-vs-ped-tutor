@@ -1,18 +1,16 @@
 # Model clients and tutoring policies
 anthropic>=0.40
-openai>=1.40          # OpenAI-compatible providers (Groq / Cerebras / OpenRouter)
+openai>=1.40
 langgraph>=0.2
 pyyaml>=6.0
 
-# Analysis
+# Analysis and figures
 numpy>=1.24
 scipy>=1.10
 pandas>=2.0
-statsmodels>=0.14.5 # Week-3 J2 mixed-effects models (§10). 0.14.5+ required for
-                    # scipy>=1.15 (earlier statsmodels imports the removed scipy._lib._util._lazywhere)
-matplotlib>=3.8     # Figure 2 (analysis/figures/fig2_dissociation.py); 3.8+ for
-                    # deterministic PDF/SVG metadata and Pillow TIFF-LZW export
+statsmodels>=0.14.5
+matplotlib>=3.8
 
-# Problem-set verification and figure tests
+# Problem verification and figure tests
 sympy>=1.12
 pytest>=8.0

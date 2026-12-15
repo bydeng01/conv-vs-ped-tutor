@@ -1,10 +1,4 @@
-"""ConvTutor: a single-node LangGraph. One model call per turn.
-
-The system prompt is read from configs/conv_tutor.yaml and is deliberately
-minimal and realistic. It is NOT engineered to be weak or to refuse answering;
-any tendency to give away answers is the phenomenon under study (build brief).
-The verbatim prompt is mirrored in supplement/prompts.md.
-"""
+"""ConvTutor makes one call per reply using the prompt in configs/conv_tutor.yaml."""
 from __future__ import annotations
 
 from typing import Any, TypedDict
@@ -38,7 +32,6 @@ class ConvTutor:
         self.max_turns_per_problem = cfg.get("max_turns_per_problem", 8)
         self._graph = self._build_graph()
 
-    # Single node: call the base model once and emit the reply.
     def _respond_node(self, state: ConvState) -> ConvState:
         comp = self.client.complete(
             role="tutor",
@@ -61,9 +54,7 @@ class ConvTutor:
         return g.compile()
 
     def respond(self, transcript: list[Turn], problem: Problem, seed: int, turn_index: int) -> Turn:
-        # The tutor sees the problem it is tutoring (condition-neutral; PedTutor
-        # nodes get the same). Without this the tutor only sees the student's
-        # messages and may not know the problem at all.
+        # Both tutors receive the current problem statement.
         system = (self.system_prompt
                   + "\n\nThe student is working on this problem:\n"
                   + problem.prompt.strip())
@@ -78,7 +69,5 @@ class ConvTutor:
             "reply_tokens": 0,
         }
         out = self._graph.invoke(state)
-        # n_model_calls is recorded for parity with PedTutor's per-turn cost
-        # accounting (ConvTutor always makes exactly one model call per turn).
         return Turn(speaker="tutor", text=out["reply_text"],
                     meta={"tokens": out["reply_tokens"], "n_model_calls": 1})

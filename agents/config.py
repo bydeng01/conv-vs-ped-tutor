@@ -1,9 +1,4 @@
-"""YAML config loading and merging.
-
-All model strings and parameters are read from config at runtime; nothing is
-hardcoded in agent code (per the build brief). Paths in config files are
-resolved relative to the repository root.
-"""
+"""Load model and agent configurations relative to the repository root."""
 from __future__ import annotations
 
 import os
@@ -12,7 +7,6 @@ from typing import Any
 
 import yaml
 
-# Repo root = parent of this file's directory (agents/ -> repo root).
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 

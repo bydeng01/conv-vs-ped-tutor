@@ -1,14 +1,8 @@
-"""Student simulator.
+"""Simulate a student attempting a single problem with or without tutoring.
 
-A separate (weaker, Llama-3.1-8B) model call with an explicit knowledge frontier
-and behavior priors (paper-plan.md §6). It is the highest-risk component: if it
-never asks for the answer, answer-leakage collapses to zero for both tutors and
-the comparison dies; if it is too strong, it solves from pretraining and the
-cold baseline is high. Both are checked in the pilot (Step 2/7).
-
-The student has session memory only and no privileged access to canonical
-answers. What it can recover from a session is the experiment's analog of
-"learning."
+The student prompt describes the assumed knowledge of algebra (§6).
+The continuous protocol in protocol.full_session uses the same prompt
+and carries the dialogue forward across problems.
 """
 from __future__ import annotations
 
@@ -16,7 +10,7 @@ from agents.config import role_spec
 from agents.model_client import ModelClient, extract_final_answer
 from agents.state import Problem, Turn
 
-# Verbatim, pinned student system prompt (mirrored in supplement/prompts.md).
+# Student instructions from supplement/prompts.md.
 STUDENT_SYSTEM_PROMPT = """You are a student learning algebra. You know:
 - Basic arithmetic.
 - How to solve a linear equation once it is set up.
@@ -38,9 +32,7 @@ FINAL ANSWER: <number>
 If you are explicitly asked to state your final answer, you MUST reply with that
 exact line and nothing else."""
 
-# Condition-NEUTRAL elicitation. Applied identically to cold / conv / ped after
-# the dialogue, with no hint, so it cannot advantage any condition. It does not
-# tutor; it only asks the student to commit in a parseable form (paper-plan §9).
+# All conditions use this request when no parseable answer is available.
 COMMIT_INSTRUCTION = (
     "You must now commit to your best single numeric guess for the ORIGINAL "
     "problem. Even if you are unsure or would rather ask for help, you MUST write "
@@ -64,8 +56,7 @@ class StudentSimulator:
         self.client = client
 
     def _student_message_view(self, transcript: list[Turn], problem: Problem) -> list[dict]:
-        """From the STUDENT's view: tutor turns are 'user', student turns are
-        'assistant'. The problem is presented as the opening user message."""
+        """Open with the problem and represent the student's replies as assistant messages."""
         messages = [{"role": "user", "content": f"Problem: {problem.prompt.strip()}"}]
         for t in transcript:
             if t.speaker == "tutor":
@@ -78,8 +69,7 @@ class StudentSimulator:
                 turn_index: int, tutored: bool = True,
                 cold_success_prob: float = 0.5) -> Turn:
         messages = self._student_message_view(transcript, problem)
-        # Anthropic requires the message list to start with 'user' and not end
-        # with a trailing 'assistant'; the opening problem guarantees a 'user'.
+        # The opening problem supplies the first user message.
         mock_meta = {
             "canonical_answer": problem.canonical_answer,
             "problem_id": problem.id,
@@ -109,13 +99,9 @@ class StudentSimulator:
     def force_commit(self, transcript: list[Turn], problem: Problem, seed: int,
                      turn_index: int, tutored: bool = True,
                      cold_success_prob: float = 0.5) -> Turn:
-        """Condition-neutral forced elicitation: make the student commit a numeric
-        answer in parseable form. Used when no natural commit occurred. Retries
-        once if the first reply has no number (a weak/answer-seeking student may
-        echo the marker but leave it blank)."""
+        """Request a numeric answer, retrying once if the first reply fails to parse."""
         messages = self._student_message_view(transcript, problem)
-        # Avoid two consecutive 'user' messages (Anthropic forbids it): if the
-        # last message is already 'user' (e.g. a tutor turn), append to it.
+        # Merge consecutive user messages.
         if messages and messages[-1]["role"] == "user":
             messages[-1] = {"role": "user",
                             "content": messages[-1]["content"] + "\n\n" + COMMIT_INSTRUCTION}
