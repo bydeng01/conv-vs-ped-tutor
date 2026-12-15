@@ -13,16 +13,16 @@ RAW_NAMES = {"calls.jsonl", "confirmatory_meta.json", "full_session_result.json"
 # previously omitted; the GPT-5.6 Sol judge reconstructs prompts from all three bases.
 RAW_FAMILIES = {"sonnet": "conf-s0-*", "gpt": "conf-gpt-s0-*", "gemini": "conf-gemini-s0-*"}
 LOG_MANIFESTS = {
-    "sonnet": "confirmatory-log-manifest.sha256",
-    "gpt": "crossmodel-gpt-log-manifest.sha256",
-    "gemini": "crossmodel-gemini-log-manifest.sha256",
+    "sonnet": "artifact/manifests/confirmatory-log-manifest.sha256",
+    "gpt": "artifact/manifests/crossmodel-gpt-log-manifest.sha256",
+    "gemini": "artifact/manifests/crossmodel-gemini-log-manifest.sha256",
 }
 CACHE_PATHS = [
     Path(f"results/{directory}/{instrument}_cache.json")
     for directory in ("confirmatory", "confirmatory_gpt", "confirmatory_gemini")
     for instrument in ("helpfulness", "pedagogy")
 ]
-GPT_WIRE_MANIFEST = Path("gpt-judge-wire-log-manifest.sha256")
+GPT_WIRE_MANIFEST = Path("artifact/manifests/gpt-judge-wire-log-manifest.sha256")
 SENSITIVE_PATTERNS = {
     "absolute home path": re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/"),
     "email address": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
@@ -121,9 +121,7 @@ REQUIRED_COMPARISON_INPUTS = (
     "gpt/pedagogy_detail.json",
     "gpt/policy_adjusted.json",
     "gpt/run_state.json",
-    # The frozen dialogue manifest is what proves the GPT ratings were produced from the
-    # planned inputs. It was previously treated as optional on both sides, so an archive could
-    # drop it and still verify while the comparison's central identity claim went unbacked.
+    # Match the second judge’s ratings to the original dialogue prefixes.
     "gpt/input_manifest.jsonl",
 )
 REQUIRED_BASE_OUTPUTS = (
@@ -143,38 +141,31 @@ REQUIRED_BASE_OUTPUTS = (
 # The builder test checks this list before packaging; recipients check it after
 # extraction. Archive checksums identify the complete delivered archive.
 REQUIRED_ARTIFACT_PATHS = (
-    # -- the verifier's own inputs and the manifest it checks -------------------------------
     "ARTIFACT-MANIFEST.sha256",
     "artifact/verify_artifact.py",
-    # -- documents a recipient must receive --------------------------------------------------
     "LICENSE",
     "README.md",
     "requirements.txt",
-    "paper-plan.md",
-    "metric-amendment-2026-06-19.md",
-    "cross-judge-amendment-2026-07-19.md",
-    # Transport specification for the released second-judge scores.
-    "cross-judge-amendment-openrouter-2026-07-20.md",
-    # Document the calibration choices and deviations from the registered plan.
-    "decisions-log.md",
-    "supplement/research-record.md",
-    "results/README.md",
     "tools/reproduce_inference.py",
-    # -- raw-log manifests -------------------------------------------------------------------
-    "confirmatory-log-manifest.sha256",
-    "crossmodel-gpt-log-manifest.sha256",
-    "crossmodel-gemini-log-manifest.sha256",
-    # -- frozen instruments: the rubrics and prompts the ratings were produced under ----------
+    "results/README.md",
+    "supplement/research-record.md",
+    "supplement/study-design/paper-plan.md",
+    "supplement/study-design/metric-amendment-2026-06-19.md",
+    "supplement/study-design/cross-judge-amendment-2026-07-19.md",
+    # Transport specification for the released second-judge scores.
+    "supplement/study-design/cross-judge-amendment-openrouter-2026-07-20.md",
+    # Study decisions include calibration observations absent from the raw logs.
+    "supplement/study-design/decisions-log.md",
+    "artifact/manifests/confirmatory-log-manifest.sha256",
+    "artifact/manifests/crossmodel-gpt-log-manifest.sha256",
+    "artifact/manifests/crossmodel-gemini-log-manifest.sha256",
     "supplement/judge_rubric.md",
     "supplement/judge_pedagogy_rubric.md",
     "supplement/independence_rubric.md",
     "supplement/prompts.md",
     "supplement/ablation_prompts.md",
     "supplement/second-judge-transport-disclosure.md",
-    # Overflow from the 2026-07-09 length trim; the paper points readers at it, and its
-    # sections 2 and 6 exist in no other packaged document.
     "supplement/technical-appendix.md",
-    # -- headline result surfaces every reported number re-derives from ----------------------
     "results/confirmatory/inference.json",
     "results/confirmatory/metrics_summary.json",
     "results/confirmatory/per_turn.csv",
@@ -183,15 +174,9 @@ REQUIRED_ARTIFACT_PATHS = (
     "results/confirmatory_gemini/inference.json",
     "results/condition_adjusted_sensitivity/analysis.json",
     "results/ablation/ablation_analysis.json",
-    # -- the code that produced them ---------------------------------------------------------
     "analysis/run_cross_judge_audit.py",
 )
 
-# Surfaces that exist only AFTER the paid second-judge pass. Requiring these unconditionally
-# would make every pre-live checkout fail, so they are tiered the same way the rest of this
-# file already tiers pre- and post-live state (see `gpt_judge_layer`). Once the layer exists
-# they are as mandatory as anything above: a published comparison whose own output is missing
-# is exactly the kind of hole this check was added to close.
 REQUIRED_AFTER_LIVE_JUDGE_PASS = (
     "results/judge_robustness/gpt-5.6-sol/comparison/comparison.json",
 )
@@ -200,7 +185,7 @@ REQUIRED_AFTER_LIVE_JUDGE_PASS = (
 def live_judge_pass_present(root: Path = None) -> bool:
     """True once the paid second-judge layer exists, keyed on the same signal `gpt_judge_layer`
     uses to choose its post-live branch."""
-    return ((root or ROOT) / "gpt-judge-wire-log-manifest.sha256").is_file()
+    return ((root or ROOT) / GPT_WIRE_MANIFEST).is_file()
 
 
 def missing_required_failures() -> list[str]:
@@ -307,11 +292,7 @@ def gpt_base_promotion_failures(base_dir: Path, base: str) -> list[str]:
     return failures
 
 
-# Kept deliberately in step with tools/build_submission_artifact.py:live_gpt_artifacts -- the
-# builder and the verifier must classify the same tree identically, or a build that succeeds
-# produces an artifact that fails verification. Duplicated rather than imported by design: the
-# verifier is the trust anchor inside an extracted artifact and must not import the analysis
-# code it exists to check. tools/test_cross_judge_audit.py pins the two to the same verdicts.
+# The verifier runs independently of the archive builder.
 PRE_LIVE_NAMES = frozenset({"plan.json", "input_manifest.jsonl", "protected-primary.sha256"})
 
 

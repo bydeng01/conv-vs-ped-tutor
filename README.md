@@ -44,7 +44,7 @@ Figure 2 shows the judge comparisons and the seven-policy Sonnet ablation. Regen
 python analysis/figures/fig2_dissociation.py --output-dir reproduced/figures
 ```
 
-Run `python tools/verify_problems.py` to check all 19 [reference answers](domain/algebra/problems.yaml) symbolically. The [design record](decisions-log.md) documents the review of the problems and answer-matching rules. For the exact tutor prompts and judge instructions, see the [study materials](supplement/prompts.md).
+Run `python tools/verify_problems.py` to check all 19 [reference answers](domain/algebra/problems.yaml) symbolically. The [design record](supplement/study-design/decisions-log.md) documents the review of the problems and answer-matching rules. For the exact tutor prompts and judge instructions, see the [study materials](supplement/prompts.md).
 
 The [archive guide](artifact/README.md) covers reconstruction from raw transcripts and cached ratings for readers who have the full archive. The [experiment runbook](experiments/RUN.md) covers collecting new sessions with provider credentials.
 

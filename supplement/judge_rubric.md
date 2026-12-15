@@ -7,9 +7,9 @@ moment. This score reflects the judge's assessment. The study measures
 
 The authors fixed the [original rubric](https://github.com/bydeng01/conv-vs-ped-tutor/blob/57100473f8804bb9186c6985c39e72aed53b5c4f/supplement/judge_rubric.md)
 on June 18, 2026, before the pilot and confirmatory sessions. The
-[June 19 amendment](../metric-amendment-2026-06-19.md) defined the scoring
+[June 19 amendment](study-design/metric-amendment-2026-06-19.md) defined the scoring
 window and named the measure *annotator-perceived helpfulness*
-([study plan](../paper-plan.md), §9.4).
+([study plan](study-design/paper-plan.md), §9.4).
 
 ## Which turns the judge sees
 

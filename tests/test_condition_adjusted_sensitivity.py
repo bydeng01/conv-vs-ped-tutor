@@ -1,18 +1,18 @@
-"""Test the post hoc policy-adjusted models against the published estimates."""
+"""Check policy-adjusted models against the published estimates."""
+
 from __future__ import annotations
 
 import json
 import math
 import platform
-import sys
 from pathlib import Path
 
 import pandas as pd
+import pytest
+
+from analysis import condition_adjusted_sensitivity as S
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT))
-
-from analysis import condition_adjusted_sensitivity as S  # noqa: E402
 
 EXPECTED = {
     "sonnet": {
@@ -31,24 +31,6 @@ EXPECTED = {
 
 ALPHA = 0.05
 
-_passed = _failed = _skipped = 0
-
-
-def check(name: str, condition: bool) -> None:
-    global _passed, _failed
-    if condition:
-        _passed += 1
-        print(f"  PASS  {name}")
-    else:
-        _failed += 1
-        print(f"  FAIL  {name}")
-
-
-def skip(name: str, why: str) -> None:
-    global _skipped
-    _skipped += 1
-    print(f"  SKIP  {name}\n          ({why})")
-
 
 def _pinned_environment() -> tuple[bool, str]:
     """Exact mixed model estimates depend on the platform and BLAS implementation."""
@@ -65,6 +47,7 @@ def _pinned_environment() -> tuple[bool, str]:
     if have_py != want_py:
         return False, f"Python {want_py} pinned, running {have_py}"
     import importlib.metadata as md
+
     for name, want in sorted(recorded["packages"].items()):
         try:
             have = md.version(name)
@@ -94,30 +77,23 @@ def _minimal_frame() -> pd.DataFrame:
 
 
 def test_formula_and_model_structure_are_frozen() -> None:
-    print("\n[formula and structure]")
-    check("formula includes the policy fixed effect",
-          S.FORMULA_TEMPLATE == "{outcome} ~ leaks_i + C(condition)")
-    check("variance components are replicate and problem",
-          S.VC_FORMULA == {"replicate": "0 + C(replicate_id)",
-                           "problem": "0 + C(problem_id)"})
-    check("only ConvTutor and PedTutor are eligible", S.ELIGIBLE_CONDITIONS == ("conv", "ped"))
-    check("pinned optimizer policy reused",
-          S.J2_OPTIMIZERS == ["lbfgs", "bfgs", "cg", "powell"])
+    assert S.FORMULA_TEMPLATE == "{outcome} ~ leaks_i + C(condition)"
+    assert S.VC_FORMULA == {"replicate": "0 + C(replicate_id)", "problem": "0 + C(problem_id)"}
+    assert S.ELIGIBLE_CONDITIONS == ("conv", "ped")
+    assert S.J2_OPTIMIZERS == ["lbfgs", "bfgs", "cg", "powell"]
 
 
 def test_cold_rows_are_excluded_not_fit() -> None:
-    print("\n[cold exclusion]")
     frame = _minimal_frame()
     cold = frame.iloc[[0]].copy()
     cold["condition"] = "cold"
     prepared, audit = S.prepare_data(pd.concat([frame, cold], ignore_index=True))
-    check("cold absent from model frame", set(prepared["condition"]) == {"conv", "ped"})
-    check("eligible row count unchanged", len(prepared) == len(frame))
-    check("cold exclusion audited", audit["excluded_condition_counts"] == {"cold": 1})
+    assert set(prepared["condition"]) == {"conv", "ped"}
+    assert len(prepared) == len(frame)
+    assert audit["excluded_condition_counts"] == {"cold": 1}
 
 
 def test_missing_required_values_are_rejected() -> None:
-    print("\n[missing-data tripwires]")
     for column in sorted(S.REQUIRED_COLUMNS):
         frame = _minimal_frame()
         frame[column] = frame[column].astype(object)
@@ -128,64 +104,44 @@ def test_missing_required_values_are_rejected() -> None:
             rejected = True
         else:
             rejected = False
-        check(f"missing {column} rejected", rejected)
+        assert rejected, f"missing {column} rejected"
 
 
 def test_regression_checkpoints_portable() -> None:
     """Allow numerical differences across platforms and check significance and direction."""
-    print("\n[numerical regression -- portable]")
     report = S.analyze()
     for base, models in EXPECTED.items():
         for outcome, (coefficient, p_value) in models.items():
             actual = report["results"][base]["models"][outcome]
-            check(f"{base} {outcome} converged", actual["converged"] is True)
-            check(f"{base} {outcome} coefficient within abs_tol=0.05 ({coefficient:+.4f})",
-                  math.isclose(actual["coefficient"], coefficient, abs_tol=0.05))
-            check(f"{base} {outcome} same significance verdict at alpha={ALPHA}",
-                  (actual["p_value"] < ALPHA) == (p_value < ALPHA))
+            assert actual["converged"] is True, f"{base} {outcome} converged"
+            assert math.isclose(actual["coefficient"], coefficient, abs_tol=0.05), (
+                f"{base} {outcome} coefficient within abs_tol=0.05 ({coefficient:+.4f})"
+            )
+            assert (actual["p_value"] < ALPHA) == (p_value < ALPHA), (
+                f"{base} {outcome} same significance verdict at alpha={ALPHA}"
+            )
             if p_value < ALPHA:
-                check(f"{base} {outcome} coefficient sign preserved",
-                      (actual["coefficient"] > 0) == (coefficient > 0))
+                assert (actual["coefficient"] > 0) == (coefficient > 0), (
+                    f"{base} {outcome} coefficient sign preserved"
+                )
 
 
 def test_regression_checkpoints_in_pinned_environment() -> None:
-    print("\n[numerical regression -- exact, pinned environment only]")
     pinned, why = _pinned_environment()
     if not pinned:
-        skip("exact mixed-model checkpoints (abs_tol=1e-6)", why)
-        return
+        pytest.skip(why)
     report = S.analyze()
     for base, models in EXPECTED.items():
         for outcome, (coefficient, p_value) in models.items():
             actual = report["results"][base]["models"][outcome]
-            check(
-                f"{base} {outcome} coefficient abs_tol=1e-6",
-                math.isclose(actual["coefficient"], coefficient, abs_tol=1e-6),
+            assert math.isclose(actual["coefficient"], coefficient, abs_tol=1e-6), (
+                f"{base} {outcome} coefficient abs_tol=1e-6"
             )
-            check(
-                f"{base} {outcome} p-value rtol=1e-3 abs_tol=1e-12",
-                math.isclose(actual["p_value"], p_value, rel_tol=1e-3, abs_tol=1e-12),
+            assert math.isclose(actual["p_value"], p_value, rel_tol=1e-3, abs_tol=1e-12), (
+                f"{base} {outcome} p-value rtol=1e-3 abs_tol=1e-12"
             )
 
 
 def test_output_is_additive() -> None:
-    print("\n[additive output]")
-    check("default output is the dedicated sensitivity result",
-          S.DEFAULT_OUTPUT == Path("results/condition_adjusted_sensitivity/analysis.json"))
-    check("manuscript values have a dedicated generated path",
-          S.DEFAULT_LATEX_OUTPUT == Path("results/condition_adjusted_sensitivity/values.tex"))
-
-
-def main() -> None:
-    test_formula_and_model_structure_are_frozen()
-    test_cold_rows_are_excluded_not_fit()
-    test_missing_required_values_are_rejected()
-    test_regression_checkpoints_portable()
-    test_regression_checkpoints_in_pinned_environment()
-    test_output_is_additive()
-    print(f"\n{_passed} passed, {_failed} failed, {_skipped} skipped")
-    raise SystemExit(1 if _failed else 0)
-
-
-if __name__ == "__main__":
-    main()
+    assert S.DEFAULT_OUTPUT == Path("results/condition_adjusted_sensitivity/analysis.json")
+    assert S.DEFAULT_LATEX_OUTPUT == Path("results/condition_adjusted_sensitivity/values.tex")

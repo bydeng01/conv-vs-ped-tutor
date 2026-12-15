@@ -32,7 +32,7 @@ favored PedTutor, contrary to P2. [Pilot and design decisions](decisions-log.md)
 ## 2. Annotator-perceived helpfulness
 
 The amendment renamed “perceived/felt helpfulness” to “annotator-perceived
-helpfulness.” The [rubric](supplement/judge_rubric.md) remained unchanged.
+helpfulness.” The [rubric](../judge_rubric.md) remained unchanged.
 The score measures how helpful a response appears to an external evaluator.
 The learner's experience and the pedagogical quality of the response are
 separate questions.
@@ -65,4 +65,4 @@ would remain simulated.
 
 The plan retained ten replicates of three conditions. It specified reporting
 all three policy contrasts with conversation-level estimates and uncertainty.
-The [study record](supplement/research-record.md) documents subsequent extensions.
+The [study record](../research-record.md) documents subsequent extensions.

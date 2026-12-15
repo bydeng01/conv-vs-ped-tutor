@@ -1,11 +1,11 @@
 # Student independence
 
-The [study plan](../paper-plan.md) (§9.3) defines an attempt as a student turn
+The [study plan](study-design/paper-plan.md) (§9.3) defines an attempt as a student turn
 containing an algebraic expression or a numerical computation. The authors fixed
 the [detection rules and verification rubric](https://github.com/bydeng01/conv-vs-ped-tutor/blob/57100473f8804bb9186c6985c39e72aed53b5c4f/supplement/independence_rubric.md)
 on June 18, 2026, before confirmatory data collection.
 
-The [June 19 amendment](../metric-amendment-2026-06-19.md) limits scoring to
+The [June 19 amendment](study-design/metric-amendment-2026-06-19.md) limits scoring to
 `student_train` turns through the first parseable final answer on each training
 problem, including the answer itself. If the student gives no parseable answer,
 the full training exchange counts. Probe responses are excluded.

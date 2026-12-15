@@ -44,24 +44,11 @@ jobs:
           python -c "import numpy; numpy.show_config()" || true
           pip list
 
-      - name: Run standalone tests
-        run: |
-          failed=0
-          for test in tools/test_*.py; do
-            echo "::group::$test"
-            if ! python "$test"; then
-              echo "::error file=$test::$test failed"
-              failed=1
-            fi
-            echo "::endgroup::"
-          done
-          exit "$failed"
+      - name: Run tests
+        run: python -m pytest -q tests
 
       - name: Verify the problem set independently
         run: python tools/verify_problems.py
-
-      - name: Figure regression test
-        run: python -m pytest analysis/figures/test_fig2_dissociation.py -q
 
       - name: Recompute and compare the three confirmatory analyses
         run: python tools/reproduce_inference.py

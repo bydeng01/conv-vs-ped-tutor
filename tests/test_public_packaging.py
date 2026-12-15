@@ -1,12 +1,10 @@
-"""Check that public packaging retains evidence and excludes local coordination."""
+"""Test archive membership and sensitive data checks."""
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import build_submission_artifact as builder
 from tools import scan_sensitive as scanner
 from artifact import verify_artifact as verifier
@@ -19,16 +17,16 @@ class PublicPackagingTests(unittest.TestCase):
 
     def test_local_records_stay_out_if_restored_or_regenerated(self):
         local = (
-            "supplement/human-validation/COORDINATOR.md",
-            "supplement/HANDOFF_2026-10-11.md",
-            "supplement/ANALYSIS_HANDOFF_2026-10-11.md",
-            "supplement/CONTINUE_REVIEW_NOTES_2026-10-11.md",
+            "supplement/COORDINATOR.md",
+            "supplement/HANDOFF_example.md",
+            "supplement/ANALYSIS_HANDOFF_example.md",
+            "supplement/CONTINUE_REVIEW_NOTES_example.md",
             "tools/.local-archive/old_source.py",
         )
         evidence = (
-            "paper-plan.md", "decisions-log.md",
-            "supplement/human-validation-plan-2026-10-04.md",
-            "supplement/human-validation/author-review-2026-10-11.md",
+            "supplement/study-design/paper-plan.md", "supplement/study-design/decisions-log.md",
+            "supplement/study-design/metric-amendment-2026-06-19.md",
+            "artifact/manifests/confirmatory-log-manifest.sha256",
             "results/judge_robustness/gpt-5.6-sol/sonnet/plan.json",
             "results/judge_robustness/gpt-5.6-sol/sonnet/provenance.json",
         )

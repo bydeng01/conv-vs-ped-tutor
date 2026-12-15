@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Check Figure 2 against the published results and reject invalid inputs."""
-import importlib.util
 import shutil
 from pathlib import Path
 
@@ -8,13 +7,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[1]
-FIG = HERE / "fig2_dissociation.py"
+from analysis.figures import fig2_dissociation as fig2
 
-_spec = importlib.util.spec_from_file_location("fig2_dissociation", FIG)
-fig2 = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(fig2)
+REPO = Path(__file__).resolve().parents[1]
 
 RESULT_FILES = [
     "results/confirmatory/inference.json",

@@ -32,31 +32,29 @@ TOP_LEVEL = (
     "requirements.txt",
     "results/README.md",
     "tools/reproduce_inference.py",
-    "paper-plan.md",
-    "metric-amendment-2026-06-19.md",
-    "cross-judge-amendment-2026-07-19.md",
+    "supplement/study-design/paper-plan.md",
+    "supplement/study-design/metric-amendment-2026-06-19.md",
+    "supplement/study-design/cross-judge-amendment-2026-07-19.md",
     # Records the transport used for the released second-judge scores.
-    "cross-judge-amendment-openrouter-2026-07-20.md",
+    "supplement/study-design/cross-judge-amendment-openrouter-2026-07-20.md",
     # Records pre-registration deviations and advisory diagnostics absent from raw logs.
-    "decisions-log.md",
+    "supplement/study-design/decisions-log.md",
     # All three transcript families are needed to reconstruct second-judge prompts.
-    "confirmatory-log-manifest.sha256",
-    "crossmodel-gpt-log-manifest.sha256",
-    "crossmodel-gemini-log-manifest.sha256",
+    "artifact/manifests/confirmatory-log-manifest.sha256",
+    "artifact/manifests/crossmodel-gpt-log-manifest.sha256",
+    "artifact/manifests/crossmodel-gemini-log-manifest.sha256",
 )
 # Present only after the live GPT judge pass has produced wire logs / score caches.
 OPTIONAL_TOP_LEVEL = (
-    "gpt-judge-wire-log-manifest.sha256",
+    "artifact/manifests/gpt-judge-wire-log-manifest.sha256",
 )
-SOURCE_DIRS = ("agents", "analysis", "configs", "domain", "experiments", "protocol", "student", "supplement", "tools", "artifact")
+SOURCE_DIRS = ("agents", "analysis", "configs", "domain", "experiments", "protocol", "student", "supplement", "tools", "tests", "artifact")
 RESULT_DIRS = (
     "results/confirmatory",
     "results/confirmatory_gpt",
     "results/confirmatory_gemini",
     "results/condition_adjusted_sensitivity",
     "results/ablation",
-    # Second-judge results, score caches, and wire logs are also bound by the
-    # top-level gpt-judge-wire-log-manifest.sha256.
     "results/judge_robustness",
 )
 # All three confirmatory raw-log families (30 run directories each).
@@ -83,8 +81,6 @@ def acceptable(path: Path) -> bool:
                  and (path.suffix != ".py" or ".prev-" in path.name))
         and not (set(relative.parts) & EXCLUDED_PARTS)
         and path.name not in EXCLUDED_NAMES
-        # Handoffs are local workflow records. Scientific plans and amendments
-        # are retained under their own filenames.
         and ".local-archive" not in relative.parts
         and path.name != "COORDINATOR.md"
         and not path.name.startswith(("HANDOFF_", "ANALYSIS_HANDOFF_", "CONTINUE_REVIEW_NOTES_"))
@@ -296,7 +292,7 @@ def collect_payload() -> list[Path]:
     # Verify the score and request records before writing the archive.
     jr = REPO_ROOT / "results" / "judge_robustness"
     if jr.is_dir():
-        manifest = REPO_ROOT / "gpt-judge-wire-log-manifest.sha256"
+        manifest = REPO_ROOT / "artifact/manifests/gpt-judge-wire-log-manifest.sha256"
         if manifest.is_file():
             stale = verify_wire_manifest(manifest, [p for p in paths if jr in p.parents])
             if stale:
@@ -311,7 +307,7 @@ def collect_payload() -> list[Path]:
             if live_gpt:
                 raise SystemExit(
                     f"refusing to package {len(live_gpt)} live GPT judge artifact(s) without "
-                    "gpt-judge-wire-log-manifest.sha256. Build it first:\n"
+                    "artifact/manifests/gpt-judge-wire-log-manifest.sha256. Build it first:\n"
                     "  python tools/build_gpt_judge_manifest.py")
 
     missing = [p for p in paths if not p.is_file()]

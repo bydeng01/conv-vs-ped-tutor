@@ -3,7 +3,7 @@
 The judge rates how well a tutor's reply supports the student's next step.
 The authors fixed the [original rubric](https://github.com/bydeng01/conv-vs-ped-tutor/blob/57100473f8804bb9186c6985c39e72aed53b5c4f/supplement/judge_pedagogy_rubric.md)
 on June 27, 2026, after collecting the Sonnet sessions and before scoring
-them for pedagogy. The [study plan](../paper-plan.md) (§13) describes this
+them for pedagogy. The [study plan](study-design/paper-plan.md) (§13) describes this
 analysis as exploratory.
 
 The rubric draws on the same principles that guided PedTutor's design.

@@ -7,6 +7,7 @@ and the descriptive measures used in the pilot.
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -22,8 +23,7 @@ from protocol.session import load_problems  # noqa: E402
 
 
 def _tutor_cls(cond: str):
-    """Resolve the tutor class for a condition. Lazy import so the cold condition
-    (no tutor) runs even where langgraph is unavailable; the tutors import langgraph."""
+    """Load tutor dependencies only for conditions with a tutor."""
     if cond == "cold":
         return None
     if cond == "conv":
@@ -36,17 +36,16 @@ def _tutor_cls(cond: str):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--replicates", type=int, default=1,
-                    help="number of paired replicates (non-inferential pilot: 1-2).")
+                    help="paired replicates (default 1)")
     ap.add_argument("--base-seed", type=int, default=0,
-                    help="replicate r uses seed = base-seed + r (the pilot replicate id).")
+                    help="replicate r uses base-seed + r for all conditions")
     ap.add_argument("--conditions", default="cold,conv,ped")
     ap.add_argument("--domain", default="domain/algebra/problems.yaml")
     ap.add_argument("--models", default="configs/models.yaml")
     ap.add_argument("--backend", default="live", choices=("live", "mock"),
-                    help="'live' (real models; needs the config's keys) or 'mock' "
-                         "(offline plumbing rehearsal -- synthetic, NOT a result).")
+                    help="live calls the configured providers. mock generates synthetic sessions offline.")
     ap.add_argument("--max-train-turns", type=int, default=4)
     args = ap.parse_args()
 
@@ -54,8 +53,9 @@ def main():
     problems = load_problems(args.domain)
     conds = [c.strip() for c in args.conditions.split(",") if c.strip()]
 
+    run_dirs = []
     if args.backend == "mock":
-        print("*** backend=mock: synthetic plumbing data, NOT a pilot result ***")
+        print("Mock pilot with synthetic replies.")
     print(f"pilot: {args.replicates} replicate(s) x {conds}  (models={args.models})")
 
     for r in range(args.replicates):
@@ -70,14 +70,19 @@ def main():
             res = run_full_session(problems, client, tutor=tutor, seed=seed,
                                    condition=cond, max_train_turns=args.max_train_turns)
             logger.write_json("full_session_result.json", asdict(res))
+            run_dirs.append(f"logs/{run_id}")
             print(f"  {cond:5s} -> logs/{run_id}/  items={len(res.items)} "
                   f"calls={logger._call_seq} total_tokens={res.total_tokens} "
                   f"tutor_calls={res.n_model_calls}")
 
-    print("\nNext: pair the conv/ped sessions for each replicate with the judge + metrics:")
-    print("  python analysis/compute_metrics.py logs/cold-* logs/conv-* logs/ped-* "
-          "--out results/pilot --judge-helpfulness")
-    print("Then check the M2 gates (experiments/PILOT.md, paper-plan.md §11).")
+    if run_dirs:
+        out = "reproduced/pilot-mock" if args.backend == "mock" else "reproduced/pilot"
+        command = ["python", "analysis/compute_metrics.py", *run_dirs, "--domain", args.domain,
+                   "--out", out]
+        if any(cond != "cold" for cond in conds):
+            command.extend(["--judge-helpfulness", "--judge-backend", args.backend])
+        print("\nScore these sessions with the following command")
+        print(shlex.join(command))
 
 
 if __name__ == "__main__":

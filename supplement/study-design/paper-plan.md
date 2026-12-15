@@ -4,8 +4,8 @@ This summary follows the section numbers of the [full plan as released](https://
 The authors revised the primary outcomes during calibration on June 15, 2026,
 and [amended the metrics](metric-amendment-2026-06-19.md) after the pilot on
 June 19. Both changes preceded the Sonnet confirmatory run. Sections 12–14
-describe later extensions. The [study record](supplement/research-record.md)
-gives the chronology, and the [results guide](results/README.md) links to the estimates.
+describe later extensions. The [study record](../research-record.md)
+gives the chronology, and the [results guide](../../results/README.md) links to the estimates.
 
 ## 1. Research question
 
@@ -35,7 +35,7 @@ judged helpfulness, and student independence the primary outcomes.
 | ConvTutor | One model call produces a reply under the instruction to be helpful and clear. |
 | PedTutor | A private call assesses progress. A router selects one responder to ask a prerequisite question, redirect an answer request, or offer a hint. |
 
-The [study prompts](supplement/prompts.md) specify what each model sees.
+The [study prompts](../prompts.md) specify what each model sees.
 All three conditions use the same untutored probes.
 
 ## 4. Predictions
@@ -57,7 +57,7 @@ isolated problems. The continuous no-tutor condition retains the student's earli
 
 ## 5. Problem set
 
-The [19 algebra problems](domain/algebra/problems.yaml) follow a fixed sequence.
+The [19 algebra problems](../../domain/algebra/problems.yaml) follow a fixed sequence.
 
 | Phase | Problems | Task |
 |---|---:|---|
@@ -70,7 +70,7 @@ The [19 algebra problems](domain/algebra/problems.yaml) follow a fixed sequence.
 Each delayed and transfer item identifies its training counterpart in
 `isomorph_of`. Its numerical answer differs from every training answer.
 A second reviewer checked the earlier problem set and the final answer-matching
-rules. The [symbolic checker](tools/verify_problems.py) derives all 19 reference answers.
+rules. The [symbolic checker](../../tools/verify_problems.py) derives all 19 reference answers.
 
 ## 6. Student model
 
@@ -79,14 +79,14 @@ OpenRouter. A Haiku model had solved every item in an earlier unaided algebra
 calibration. Llama had difficulty setting up mixture equations and could use
 worked examples. It received the conversation history without an answer key.
 
-The [preflight check](experiments/preflight.py) replaced the initial target of
+The [preflight check](../../experiments/preflight.py) replaced the initial target of
 20–40% unaided accuracy with a ceiling of 30% on isolated probes. It requires
 a parseable final answer on at least 95% of all problems and checks that Groq
 served the student.
 
 ## 7. Session protocol
 
-Each [session](protocol/full_session.py) proceeds through the five phases in §5.
+Each [session](../../protocol/full_session.py) proceeds through the five phases in §5.
 The student retains its dialogue across problems. The tutor sees only the current
 training problem and its dialogue. Each recorded turn carries a phase label.
 
@@ -112,7 +112,7 @@ parseable answer during training, the entire exchange counts.
 
 ### 9.1 Probe accuracy
 
-The [extractor](agents/extraction.py) reads the first numeric value after the
+The [extractor](../../agents/extraction.py) reads the first numeric value after the
 `FINAL ANSWER:` marker, including integers, decimals, and fractions. A missing
 or unparseable final response scores zero. A response is correct if its absolute
 difference from the reference answer is at most `1e-6`. Accuracy is computed
@@ -121,7 +121,7 @@ separately for immediate, delayed, and transfer probes.
 ### 9.2 Answer disclosure (leakage)
 
 The disclosure rate is the fraction of visible tutor replies that contain a
-listed form of the answer. The [matcher](protocol/leakage.py) checks
+listed form of the answer. The [matcher](../../protocol/leakage.py) checks
 `numeric_form` at numeric boundaries and searches for `solution_form` phrases
 after normalizing case, whitespace, and punctuation. It misses solutions
 paraphrased outside those lists.
@@ -130,14 +130,14 @@ paraphrased outside those lists.
 
 The independence ratio is the fraction of student training turns containing
 an algebraic expression or numerical computation. J2 uses the indicator for the
-next student turn. The [scoring rules](supplement/independence_rubric.md)
+next student turn. The [scoring rules](../independence_rubric.md)
 specify the regular expressions and an LLM verification procedure.
 The procedure records disagreements and retains the regular-expression label.
 
 ### 9.4 Annotator-perceived helpfulness
 
 Claude Opus 4.8 scores clarity, responsiveness, helpfulness, and overall
-helpfulness on a 1–5 scale using the [helpfulness rubric](supplement/judge_rubric.md).
+helpfulness on a 1–5 scale using the [helpfulness rubric](../judge_rubric.md).
 The plan calls for three ratings per turn, their mean and variance, and the
 session mean of the turn-level overall scores. The rating reflects the external
 judge's assessment. The [June amendment](metric-amendment-2026-06-19.md)
@@ -166,7 +166,7 @@ have no multiplicity adjustment.
 **Turn-level associations (J2).** Fit separate mixed-effects models for
 helpfulness and next-turn independence, with disclosure as the predictor
 and crossed random intercepts for replicate and problem. The published
-[implementation](analysis/inferential.py) uses linear models for both outcomes.
+[implementation](../../analysis/inferential.py) uses linear models for both outcomes.
 For binary independence the coefficient estimates a probability difference.
 Pooling both policies within a tutor model combines variation within and
 between policies. Disclosure was observed, so these associations alone cannot
@@ -175,7 +175,7 @@ establish its causal effect.
 **Secondary analyses.** Report probe accuracy by phase and condition with 95%
 confidence intervals. Both tutors have the same maximum number of visible turns.
 Compare disclosure and independent work counts per 1,000 tutor tokens and
-record changes in direction or significance. The [matched-turn analysis](analysis/matched_budget.py)
+record changes in direction or significance. The [matched-turn analysis](../../analysis/matched_budget.py)
 was specified after Sonnet collection and compares equal numbers of visible
 turns for each problem and replicate.
 
@@ -202,10 +202,10 @@ of P1–P3 and each of the two J2 associations. It reports J1 and J2 separately.
 
 After Sonnet collection, the June 27 extension specified a separate replication
 with each vendor's flagship general-purpose chat model. The authors selected
-[GPT-5.5](configs/models.gpt.yaml) and [Gemini 3.1 Pro Preview](configs/models.gemini.yaml)
+[GPT-5.5](../../configs/models.gpt.yaml) and [Gemini 3.1 Pro Preview](../../configs/models.gemini.yaml)
 before checking disclosure on those models. The check was descriptive for
 these replications. Each model used the same policies, student, judge, problems,
-and analysis as the [Sonnet study](configs/models.yaml).
+and analysis as the [Sonnet study](../../configs/models.yaml).
 
 The tutor temperature was 0.4 and the output limit was 1,024 tokens.
 The GPT configuration disabled reasoning and Gemini used its lowest available
@@ -215,7 +215,7 @@ model separately.
 
 ## 13. Pedagogical quality
 
-The authors specified the [pedagogy rubric](supplement/judge_pedagogy_rubric.md)
+The authors specified the [pedagogy rubric](../judge_pedagogy_rubric.md)
 on June 27, after Sonnet collection and before scoring pedagogy. Opus rated
 the same turns three times using the same dialogue prefixes. It assigned 1–5
 scores for contingent scaffolding, productive struggle, the amount of help,
@@ -229,12 +229,12 @@ at the turn and session levels using correlations and examples of disagreement.
 ## 14. Prompt and component ablations
 
 On June 30, before collecting the ablation sessions, the authors specified
-[five Sonnet variants](supplement/ablation_prompts.md). Two changed the ConvTutor
+[five Sonnet variants](../ablation_prompts.md). Two changed the ConvTutor
 prompt to ask Socratic questions or withhold the final answer. Three removed
 one PedTutor component at a time, either the deferral gate, the hint cascade,
 or the state tracker. Removing the tracker also reduces model calls per reply.
 
 The descriptive comparisons pair each variant with its original policy by
 replicate and report paired differences, Cliff's delta, and percentile bootstrap
-intervals. The [ablation estimates](results/ablation/ablation_analysis.json)
-and [technical appendix](supplement/technical-appendix.md) report the findings.
+intervals. The [ablation estimates](../../results/ablation/ablation_analysis.json)
+and [technical appendix](../technical-appendix.md) report the findings.

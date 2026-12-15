@@ -4,11 +4,11 @@ The original study compared tutoring policies with a simulated Llama 3.1 8B stud
 
 | Record | Timing and contents |
 |---|---|
-| [Pre-registration and analysis plan](../paper-plan.md) | Predictions, pairing, metrics, and decision rules for confirmatory collection. Sections 12–14 document the cross-model, pedagogy-rubric, and ablation extensions. |
-| [Metric amendment](../metric-amendment-2026-06-19.md) | After the pilot and before confirmatory collection, the authors restricted tutor ratings to replies before the first parsed final answer. Student independence includes the answer turn. |
-| [Calibration and protocol decisions](../decisions-log.md) | Student selection, cold baseline, leakage diagnostics, and changes to the protocol. |
-| [Second-judge plan](../cross-judge-amendment-2026-07-19.md) | Specified after Opus scored the existing dialogues and before Sol scored them. |
-| [Transport amendment](../cross-judge-amendment-openrouter-2026-07-20.md) | Provider and serving evidence for the completed Sol ratings. |
+| [Pre-registration and analysis plan](study-design/paper-plan.md) | Predictions, pairing, metrics, and decision rules for confirmatory collection. Sections 12–14 document the cross-model, pedagogy-rubric, and ablation extensions. |
+| [Metric amendment](study-design/metric-amendment-2026-06-19.md) | After the pilot and before confirmatory collection, the authors restricted tutor ratings to replies before the first parsed final answer. Student independence includes the answer turn. |
+| [Calibration and protocol decisions](study-design/decisions-log.md) | Student selection, cold baseline, leakage diagnostics, and changes to the protocol. |
+| [Second-judge plan](study-design/cross-judge-amendment-2026-07-19.md) | Specified after Opus scored the existing dialogues and before Sol scored them. |
+| [Transport amendment](study-design/cross-judge-amendment-openrouter-2026-07-20.md) | Provider and serving evidence for the completed Sol ratings. |
 
 ## Reading the instruments
 

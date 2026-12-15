@@ -1,15 +1,15 @@
-# Paired pilot
+# Paired Llama pilot
 
-The pilot checked that the two tutoring policies differed in answer disclosure and student independence. It also estimated session costs and gave a descriptive first comparison of helpfulness ratings. Each replicate used the same seed for a session without tutoring, a ConvTutor session, and a PedTutor session.
+The pilot measured how often the two tutoring policies revealed answers, how often the student showed a reasoning step, and how Claude Opus rated the tutors' helpfulness. Matching the replicate seed across conditions allowed a descriptive comparison before confirmatory collection.
 
-Run from the repository root with `ANTHROPIC_API_KEY` for the tutor and judge and `OPENROUTER_API_KEY` for the student. In a fresh clone, these commands collect and score one replicate.
+Set `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` and run the following command from the repository root. Live collection and scoring incur provider charges.
 
 ```bash
-python experiments/run_pilot.py --replicates 1 --conditions cold,conv,ped
-python analysis/compute_metrics.py logs/cold-* logs/conv-* logs/ped-* \
-  --out reproduced/pilot --judge-helpfulness
+python experiments/run_pilot.py --backend live --replicates 1 --conditions cold,conv,ped
 ```
 
-If `logs/` already contains other pilot runs, give `compute_metrics.py` the three directories printed by this invocation. The metrics script pairs sessions by seed and requests three helpfulness ratings per eligible tutor turn. It caches completed ratings under `reproduced/pilot/`.
+Run the scoring command printed at the end of collection. It lists only the session directories from this run. Claude Opus rates each eligible tutor turn three times using the [helpfulness rubric](../supplement/judge_rubric.md).
 
-In `per_session.csv`, inspect `leakage_rate`, `independence_ratio`, `helpfulness_mean`, and `total_tokens`. The paired ConvTutor minus PedTutor differences appear in `metrics_summary.json`. The June 19 [metric amendment](../metric-amendment-2026-06-19.md) documents how observations from the original pilot informed the turn window used in the confirmatory analysis. For new confirmatory sessions, follow the [live run instructions](RUN.md).
+The live scores appear in `reproduced/pilot/`. The `per_session.csv` table reports answer disclosure, student reasoning, accuracy, helpfulness and token use. The `metrics_summary.json` file gives paired ConvTutor-minus-PedTutor differences. The [confirmatory experiment](RUN.md) tests the registered hypotheses with ten paired replicates.
+
+For an offline test without keys, use `--backend mock` in place of `--backend live`. The printed scoring command also uses a mock judge and writes synthetic results to `reproduced/pilot-mock/`.

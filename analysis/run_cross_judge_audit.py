@@ -35,8 +35,7 @@ from analysis import metrics as M        # noqa: E402  frozen dialogue/window/ta
 
 # -------------------------------------------------------------------- constants
 SCHEMA_VERSION = "cross-judge-1"
-REQUESTED_MODEL = "openai/gpt-5.6-sol"   # the OpenRouter slug for the pinned Sol model; see
-                                         # FROZEN_TRANSPORT below and the OpenRouter amendment
+REQUESTED_MODEL = "openai/gpt-5.6-sol"
 ALLOWED_NAMESPACE = ("results", "judge_robustness")
 PLAN_FREEZE_TAG = "judge-robustness-openrouter-freeze"
 
@@ -58,7 +57,7 @@ CANONICAL_SOURCE = {
 }
 REQUIRED_RUBRICS = ("helpfulness", "pedagogy")
 REQUIRED_REPS = 3
-# The plan artifacts that must be byte-identical to their versions inside PLAN_FREEZE_TAG.
+# Compare the local scoring plan with the tagged revision.
 FROZEN_PLAN_FILES = ("plan.json", "input_manifest.jsonl", "protected-primary.sha256")
 
 # base tag (source metrics_summary "base") -> (human base name, extension freeze tag)
@@ -188,12 +187,9 @@ def _enforce_namespace(out_dir: Path) -> None:
     try:
         rel = out_dir.resolve().relative_to(REPO_ROOT.resolve())
     except ValueError:
-        raise SystemExit(f"--out must be inside the repo (results/judge_robustness/...): {out_dir}")
+        raise SystemExit(f"--out must be inside results/judge_robustness/: {out_dir}")
     if rel.parts[:2] != ALLOWED_NAMESPACE:
-        raise SystemExit(
-            f"REFUSING to write to {rel}: the cross-judge audit may only write under "
-            f"results/judge_robustness/ (it never touches results/confirmatory*, "
-            f"results/ablation, or results/condition_adjusted_sensitivity).")
+        raise SystemExit(f"--out must be inside results/judge_robustness/: {rel}")
 
 
 # -------------------------------------------------------------------- config loading
@@ -222,31 +218,27 @@ def load_judge_cfg(models_path: str) -> dict:
         raise SystemExit(f"{models_path}: cross-judge config must define roles.judge")
     j = roles["judge"]
     prov = _judge_provider(cfg)
-    # The amendment specifies OpenRouter as the sole route.
     if prov not in FROZEN_TRANSPORT:
         raise SystemExit(
-            f"{models_path}: judge.provider must be one of {sorted(FROZEN_TRANSPORT)!r} (the "
-            f"transport frozen by cross-judge-amendment-openrouter-2026-07-20.md); got "
-            f"{prov!r}. Changing the transport requires a new amendment, not a config edit.")
+            f"{models_path}: expected judge.provider in {sorted(FROZEN_TRANSPORT)!r}, "
+            f"got {prov!r}.")
     pc = (cfg.get("providers") or {}).get(prov) or {}
     base_url = pc.get("base_url")
     want_url = FROZEN_TRANSPORT[prov]
-    # Check the endpoint as well as the provider name.
     if base_url != want_url:
         raise SystemExit(
-            f"{models_path}: providers.{prov}.base_url must be {want_url!r} (the frozen "
-            f"endpoint for provider {prov!r}); got {base_url!r}. The recorded provider name "
-            "and the endpoint actually called must always describe the same route.")
+            f"{models_path}: expected providers.{prov}.base_url={want_url!r}, "
+            f"got {base_url!r}.")
     if not pc.get("api_key_env"):
         raise SystemExit(f"{models_path}: providers.{prov}.api_key_env is required")
     if not j.get("model"):
         raise SystemExit(f"{models_path}: judge.model is required")
     if j.get("model") != REQUESTED_MODEL:
-        raise SystemExit(f"{models_path}: judge.model must be {REQUESTED_MODEL!r} (the pinned "
-                         f"slug, not the movable alias); got {j.get('model')!r}")
+        raise SystemExit(
+            f"{models_path}: expected judge.model={REQUESTED_MODEL!r}, got {j.get('model')!r}.")
     if "temperature" not in j or j["temperature"] is not None:
-        raise SystemExit(f"{models_path}: judge.temperature must be explicitly null "
-                         f"(the parameter is omitted from the request)")
+        raise SystemExit(
+            f"{models_path}: set judge.temperature to null to omit it from the request.")
     if j.get("reasoning_effort") != "medium":
         raise SystemExit(f"{models_path}: judge.reasoning_effort must be 'medium' (explicit)")
     if not j.get("max_tokens"):
@@ -346,30 +338,25 @@ def _load_cache_reconstruction(cache_path: Path, instrument: str, cfg: dict, rep
     entries = blob.get("entries") if isinstance(blob, dict) else None
     if not isinstance(stamp, dict) or not isinstance(entries, dict):
         raise SystemExit(f"--offline-cache-only: malformed cache at {cache_path}")
-    # Reconstruction requires a live scoring run.
     if stamp.get("backend") != "live":
         raise SystemExit(
-            f"--offline-cache-only: cache at {cache_path} has backend={stamp.get('backend')!r}, "
-            "not 'live'. Synthetic / mock scores are never reconstructed as released results.")
+            f"--offline-cache-only: expected live ratings in {cache_path}, "
+            f"got backend={stamp.get('backend')!r}.")
     # Validate the origin of individual ratings as well as the cache header.
     synthetic = [k for k, v in entries.items() if isinstance(v, dict) and v.get("synthetic")]
     if synthetic:
         raise SystemExit(
-            f"--offline-cache-only: {len(synthetic)} entr(y/ies) in {cache_path} are marked "
-            "synthetic (mock-generated). Refusing to reconstruct synthetic scores as released "
-            f"results (e.g. {synthetic[:2]}).")
+            f"--offline-cache-only: {len(synthetic)} synthetic ratings in {cache_path}, "
+            f"including {synthetic[:2]}.")
     if not stamp.get("returned_model"):
-        raise SystemExit(
-            f"--offline-cache-only: cache at {cache_path} records no returned_model; a released "
-            "live cache always binds the served model identity. Refusing to reconstruct.")
+        raise SystemExit(f"--offline-cache-only: missing returned_model in {cache_path}.")
     # Compare run-specific fields across rubric caches in _validate_reconstruction_stamps.
     want = _instrument_stamp(instrument, "live", cfg, stamp.get("seed_policy"), reps, None)
     mismatch = [k for k in _STAMP_CONTENT_FIELDS if stamp.get(k) != want.get(k)]
     if mismatch:
         raise SystemExit(
-            f"--offline-cache-only: released cache stamp does not match this checkout for "
-            f"{instrument} (differing: {mismatch}). The prompts, parser, model, or parameters "
-            "changed since the cache was produced; refusing to reuse it.")
+            f"--offline-cache-only: {instrument} cache settings in {cache_path} "
+            f"differ from this checkout: {mismatch}.")
     return entries, stamp
 
 
@@ -380,7 +367,7 @@ _STAMP_RUN_FIELDS = ("returned_model", "seed_policy", "plan_freeze", "backend", 
 def _validate_reconstruction_stamps(stamps: dict) -> dict:
     """Return the shared run metadata after checking that all rubric caches agree."""
     if not stamps:
-        raise SystemExit("offline reconstruction loaded no cache stamps; nothing to validate.")
+        raise SystemExit("--offline-cache-only: no cache stamps found.")
     items = sorted(stamps.items())
     ref_name, ref = items[0]
     disagreements = []
@@ -391,16 +378,11 @@ def _validate_reconstruction_stamps(stamps: dict) -> dict:
                     f"{field}: {ref_name}={ref.get(field)!r} vs {name}={st.get(field)!r}")
     if disagreements:
         raise SystemExit(
-            "--offline-cache-only: the rubric caches do not come from one run -- their stamps "
-            "disagree on run-level provenance:\n  - " + "\n  - ".join(disagreements)
-            + "\nRefusing to reconstruct: scores from different served models, seed policies, "
-              "plan freezes, backends, or repetition counts must never be combined into one "
-              "reported result.")
+            "--offline-cache-only: rubric cache stamps disagree:\n  - "
+            + "\n  - ".join(disagreements))
     validated = {field: ref.get(field) for field in _STAMP_RUN_FIELDS}
     if not validated.get("seed_policy"):
-        raise SystemExit(
-            "--offline-cache-only: the released cache stamps record no seed_policy; a live "
-            "cache always binds one. Refusing to invent run-level provenance.")
+        raise SystemExit("--offline-cache-only: missing seed_policy in the cache stamps.")
     return validated
 
 
@@ -436,8 +418,9 @@ def _load_sessions(source_results: str):
         d = REPO_ROOT / d
     summ_path = d / "metrics_summary.json"
     if not summ_path.exists():
-        raise SystemExit(f"no metrics_summary.json in {source_results}; point --source-results "
-                         "at a frozen compute_metrics output dir (results/confirmatory*).")
+        raise SystemExit(
+            f"No metrics_summary.json in {source_results}. "
+            "Set --source-results to the appropriate results/confirmatory* directory.")
     summ = json.loads(summ_path.read_text())
     base = summ.get("base", "primary")
     if base not in BASE_MAP:
@@ -452,8 +435,7 @@ def _load_sessions(source_results: str):
         run_id = r["run_id"]
         rd = REPO_ROOT / "logs" / run_id
         if not (rd / "calls.jsonl").exists():
-            raise SystemExit(f"missing raw log for {run_id}: {rd}/calls.jsonl (needed to "
-                             "reconstruct the frozen dialogue).")
+            raise SystemExit(f"Missing transcript {rd}/calls.jsonl for {run_id}.")
         sm = M.analyze_session(rd, pbi)
         sessions.append(sm)
         runs_meta.append({"run_id": run_id, "condition": sm.condition,
@@ -549,9 +531,9 @@ def _categorize_error(e) -> str:
 
 
 # Both transport and parsing retries count toward the request limit.
-DEFAULT_RETRY_ALLOWANCE = 0.10   # fraction of planned calls reserved for legitimate retries
-BREAKER_WARMUP_CALLS = 60        # don't judge the accept rate on a handful of RESPONSES
-BREAKER_MIN_ACCEPT_RATE = 0.5    # >half the calls unusable => stop, something is systemically wrong
+DEFAULT_RETRY_ALLOWANCE = 0.10
+BREAKER_WARMUP_CALLS = 60
+BREAKER_MIN_ACCEPT_RATE = 0.5
 
 
 SPEND_LEDGER_FILE = "spend_ledger.json"
@@ -571,8 +553,8 @@ class _SpendLedger:
         self.provider = provider
         # Only live scoring requires checks for missing billing records.
         self.live = bool(live)
-        self.prior_attempts = 0    # the CURRENT regime's prior spend (what the ceiling charges)
-        self.file_total = 0        # sum over ALL rows regardless of regime (file invariant)
+        self.prior_attempts = 0    # Requests counted toward this provider's limit
+        self.file_total = 0        # Requests across all providers and backends
         self.prior_authorized = None
         self.invocations = []
         self._load()
@@ -629,36 +611,24 @@ class _SpendLedger:
 
     def _load(self) -> None:
         if not self.path.exists():
-            # A missing ledger is valid only if there is no evidence of earlier live
-            # calls.
             evidence = self._live_spend_evidence() if self.live else []
             if evidence:
                 raise SystemExit(
-                    "SPEND LEDGER MISSING BESIDE EVIDENCE OF PAID SPEND: "
-                    f"{_repo_rel(self.path)} does not exist, but this base already carries "
-                    f"{'; '.join(evidence)}. The ledger is the only durable record of HTTP "
-                    "requests that were billed -- including requests that never produced a "
-                    "usable rating -- and it is gitignored, so its absence is caught by no "
-                    "other gate. Refusing to run: continuing would hand this invocation a "
-                    f"full fresh lifetime allowance. {self._RECOVERY}")
+                    f"Missing spend ledger {_repo_rel(self.path)}. Found evidence of prior requests: "
+                    f"{', '.join(evidence)}. {self._RECOVERY}")
             return
         try:
             blob = json.loads(self.path.read_text())
-        except Exception as e:  # noqa: BLE001 - an unreadable ledger FAILS CLOSED
+        except Exception as e:  # noqa: BLE001
             raise SystemExit(
-                f"SPEND LEDGER UNREADABLE: {_repo_rel(self.path)} exists but could not be "
-                f"parsed ({type(e).__name__}: {e}). Reading it as a fresh ledger would forget "
-                "spend that was actually made and re-authorize the full lifetime allowance. "
-                "Refusing to run. Delete it ONLY after confirming no paid request was ever "
-                f"issued for this base. {self._RECOVERY}") from e
+                f"Cannot read spend ledger {_repo_rel(self.path)} ({type(e).__name__}: {e}). "
+                f"{self._RECOVERY}") from e
         self._adopt(blob)
         if self.authorized_total < self.prior_attempts:
             raise SystemExit(
-                f"SPEND AUTHORIZATION BELOW SPEND ALREADY MADE: {_repo_rel(self.path)} records "
-                f"{self.prior_attempts} HTTP request(s) already issued for this base, but this "
-                f"run authorizes only {self.authorized_total}. Refusing to run: the ledger is "
-                "cumulative and never rewinds. Raise --max-provider-calls deliberately, or "
-                "investigate why prior spend was higher than expected.")
+                f"{_repo_rel(self.path)} records {self.prior_attempts} requests, "
+                f"above the cumulative limit of {self.authorized_total}. "
+                "Review prior requests and --max-provider-calls.")
 
     def _adopt(self, blob) -> None:
         """Check the ledger schema and reconcile the total with the individual runs."""
@@ -695,10 +665,8 @@ class _SpendLedger:
         excluded = sum(inv["http_attempts"] for inv in invocations
                        if inv.get("backend") == other)
         if excluded and self.live:
-            print(f"spend ledger: excluding {excluded:,} MOCK-rehearsal request(s) from the "
-                  "paid allowance (simulated, never billed)")
-        # Apply the same rule to providers. Older records with no label still count toward
-        # the limit.
+            print(f"spend ledger: excluding {excluded:,} mock requests")
+        # Include older records with no provider label.
         prov_excluded = 0
         if self.provider:
             prov_excluded = sum(inv["http_attempts"] for inv in invocations
@@ -706,14 +674,12 @@ class _SpendLedger:
                                 and inv.get("provider") != self.provider
                                 and inv.get("backend") != other)
             if prov_excluded and self.live:
-                print(f"spend ledger: excluding {prov_excluded:,} request(s) made against a "
-                      f"DIFFERENT provider from the {self.provider!r} allowance")
+                print(f"spend ledger: excluding {prov_excluded:,} requests to other providers")
         unlabeled = sum(inv["http_attempts"] for inv in invocations
                         if not inv.get("provider") and inv.get("backend") != other)
         if unlabeled and self.live and self.provider:
-            print(f"spend ledger: counting {unlabeled:,} request(s) with NO provider label "
-                  f"against the {self.provider!r} allowance (conservative: an unlabeled row "
-                  "predates provider labeling and may or may not be this provider's spend)")
+            print(f"spend ledger: counting {unlabeled:,} requests without provider labels "
+                  f"toward the {self.provider!r} limit")
         self.file_total = total
         self.prior_attempts = total - excluded - prov_excluded
         self.prior_authorized = prior_authorized
@@ -794,15 +760,10 @@ class _Budget:
             prior = (f"{self.prior_attempts} in earlier invocation(s) + {self.http_attempts} in "
                      f"this one" if self.prior_attempts else f"{self.http_attempts}")
             raise SystemExit(
-                f"PROVIDER-CALL BUDGET EXHAUSTED at {self.total_attempts} HTTP request(s) "
-                f"({prior}; LIFETIME cap {self.max_http_attempts}) {where}{retry_note}. Stopping "
-                "before issuing another request. The cache holds every rating already scored, so "
-                "re-running pays only for what is still missing -- but the ceiling is cumulative, "
-                "so resuming does NOT replenish it. Raising --max-provider-calls is an explicit "
-                "re-authorization and is recorded in the spend ledger. If the cap was not "
-                f"expected to bind, inspect the wire log first: {self.total_attempts} attempts "
-                f"for {self.responses} responses means requests are being retried, not that the "
-                "corpus grew.")
+                f"Request limit reached {where}{retry_note}. "
+                f"{self.total_attempts}/{self.max_http_attempts} HTTP requests used ({prior}). "
+                "The limit includes retries and previous runs. Check the request log "
+                "before changing --max-provider-calls.")
         self.http_attempts += 1
         if self.ledger is not None:
             # Save the updated request count before dispatch.
@@ -817,11 +778,9 @@ class _Budget:
             rate = self.accepted / self.responses
             if rate < self.min_accept_rate:
                 raise SystemExit(
-                    f"CIRCUIT BREAKER: only {self.accepted}/{self.responses} provider responses "
-                    f"({rate:.0%}) produced a usable rating, below the {self.min_accept_rate:.0%} "
-                    f"floor {where}. Stopping early rather than spending the rest of the budget "
-                    "on a systematic failure. Inspect the wire log: a near-zero rate usually "
-                    "means the served model, the response shape, or the parser contract changed.")
+                    f"Stopped {where} after {self.accepted}/{self.responses} usable ratings "
+                    f"({rate:.0%}, minimum {self.min_accept_rate:.0%}). "
+                    "Check the provider responses and parser.")
 
     def summary(self) -> dict:
         out = {"max_provider_calls": self.max_http_attempts,
@@ -865,9 +824,7 @@ class _Caller:
         env_name = pc.get("api_key_env")
         key = os.environ.get(env_name) if env_name else None
         if not key:
-            raise SystemExit(f"{env_name} is not set; the live GPT judge pass needs it "
-                             f"(provider {_judge_provider(cfg)!r}). See the amendment for the "
-                             "exact commands.")
+            raise SystemExit(f"Set {env_name} for live scoring with {_judge_provider(cfg)!r}.")
         # Disable SDK retries so each HTTP attempt is logged and counted by the outer
         # loop.
         self.client = OpenAI(base_url=pc["base_url"], api_key=key, max_retries=0)
@@ -889,7 +846,6 @@ class _Caller:
                              {"role": "user", "content": user}],
                    max_completion_tokens=self.max_completion_tokens,
                    reasoning_effort=self.reasoning_effort)
-        # temperature: never added (omitted, model default sampling)
         if self.seed_supported and seed is not None:
             req["seed"] = seed
         # Preflight and scoring use the same routing settings on all attempts.
@@ -1013,7 +969,7 @@ def run_preflight(cfg: dict, out_dir: Path, backend: str) -> dict:
         _write_json(out_dir / "resolved_config.json", resolved)
         return resolved
 
-    # live preflight: probe seed support on the FIRST call, then reuse the resolved policy.
+    # Test seed support on the first request.
     seed_supported = True
     caller = _Caller(cfg, seed_supported=True)
     resolved["openai_sdk_version"] = caller.sdk_version
@@ -1077,35 +1033,27 @@ def run_preflight(cfg: dict, out_dir: Path, backend: str) -> dict:
                             else None),
         "served_providers_seen": sorted({str(r.get("served_provider")) for r in records}),
     })
-    # Stop before scoring if any preflight check fails.
     violations = []
     if not resolved["parser_ok"]:
-        violations.append("the frozen parser did not parse GPT-5.6 Sol output "
-                          "(do NOT migrate transport/parser)")
+        violations.append("could not parse GPT-5.6 Sol output")
     if not resolved["response_model_consistent"]:
         violations.append(f"inconsistent returned models across calls: {resolved['returned_model']}")
     if not resolved["returned_model"]:
         violations.append("no returned model identity reported")
     if any(not r.get("returned_model") for r in records):
-        violations.append("a preflight response carried no model identity at all")
+        violations.append("missing model field in a preflight response")
     # Live scoring needs a reference provider for each response check.
     if any(not r.get("served_provider") for r in records):
-        violations.append(
-            "a preflight response carried no served-provider attestation (no top-level "
-            "`provider` in the response body); through a router that attestation is the only "
-            "evidence of WHICH upstream served a rating, so the contract must not be frozen "
-            "without it")
+        violations.append("missing provider field in a preflight response")
     elif not resolved["served_provider"]:
         violations.append(
-            f"preflight calls were served by DIFFERENT upstreams "
-            f"({resolved['served_providers_seen']}) despite the routing pin "
-            f"{PROVIDER_PIN!r}; the pin is not holding, so the contract must not be frozen")
+            f"inconsistent upstream providers: {resolved['served_providers_seen']} "
+            f"with routing {PROVIDER_PIN!r}")
     for instrument, why in sorted(degraded.items()):
-        violations.append(f"{instrument}: {why} -- production scoring refuses this response "
-                          "shape, so the contract must not be frozen with it")
+        violations.append(f"{instrument}: {why}")
     if violations:
-        raise SystemExit("preflight FAILED -- refusing to freeze this transport contract:\n  - "
-                         + "\n  - ".join(violations) + f"\nSee {_repo_rel(out_dir)}/preflight.json.")
+        raise SystemExit("Preflight failed:\n  - " + "\n  - ".join(violations)
+                         + f"\nSee {_repo_rel(out_dir)}/preflight.json.")
     # Record the code revision and SDK version for comparison at scoring time.
     resolved.update({
         "request_contract_sha256": _request_contract_sha256(cfg),
@@ -1124,10 +1072,8 @@ def _load_resolved(out_dir: Path, cfg: dict, backend: str) -> dict:
     pf = out_dir.parent / "preflight" / "resolved_config.json"
     if not pf.exists():
         raise SystemExit(
-            f"no preflight resolved_config at {pf}. Run --preflight first:\n"
-            f"  {_provider_cfg(cfg).get('api_key_env')}=... .venv/bin/python "
-            f"analysis/run_cross_judge_audit.py "
-            f"--preflight --models configs/models.judge-gpt56.yaml --out {out_dir.parent}/preflight")
+            f"Missing {pf}. Run --preflight with the judge configuration "
+            f"and --out {out_dir.parent}/preflight.")
     resolved = json.loads(pf.read_text())
     if backend == "live" and resolved.get("backend") == "mock":
         raise SystemExit(f"{pf} is a MOCK preflight; a live scoring run needs a live preflight.")
@@ -1142,9 +1088,7 @@ def _load_resolved(out_dir: Path, cfg: dict, backend: str) -> dict:
     }
     drift = {k: (resolved.get(k), v) for k, v in expected.items() if resolved.get(k) != v}
     if drift:
-        raise SystemExit(
-            f"STALE PREFLIGHT: {pf} does not describe the current frozen config "
-            f"(preflight vs config: {drift}). Re-run --preflight before scoring.")
+        raise SystemExit(f"{pf}: configuration changed ({drift}). Rerun --preflight.")
     if resolved.get("temperature") != "omitted from request":
         raise SystemExit(f"STALE PREFLIGHT: {pf} did not record temperature omission.")
     if backend == "live" and not resolved.get("parser_ok"):
@@ -1156,17 +1100,15 @@ def _load_resolved(out_dir: Path, cfg: dict, backend: str) -> dict:
         want_contract = _request_contract_sha256(cfg)
         if resolved.get("request_contract_sha256") != want_contract:
             raise SystemExit(
-                f"STALE PREFLIGHT: {pf} was resolved for a different request contract "
-                f"(recorded {str(resolved.get('request_contract_sha256'))[:12]}, this checkout "
-                f"produces {want_contract[:12]}). The prompts, parser, rubric, model, or request "
-                "parameters changed since the preflight; re-run --preflight before scoring.")
+                f"{pf}: request settings changed "
+                f"({str(resolved.get('request_contract_sha256'))[:12]} to {want_contract[:12]}). "
+                "Rerun --preflight.")
         want_freeze = _commit_of(PLAN_FREEZE_TAG)
         if resolved.get("preflight_freeze_commit") != want_freeze:
             raise SystemExit(
-                f"STALE PREFLIGHT: {pf} was run at plan freeze "
-                f"{str(resolved.get('preflight_freeze_commit'))[:12]} but this run is at "
-                f"{str(want_freeze)[:12]}. The transport contract must be resolved at the same "
-                "freeze the batch is paid for; re-run --preflight.")
+                f"{pf}: scoring revision changed "
+                f"({str(resolved.get('preflight_freeze_commit'))[:12]} to {str(want_freeze)[:12]}). "
+                "Rerun --preflight.")
         sdk_now = None
         try:
             sdk_now = __import__("openai").__version__
@@ -1174,9 +1116,8 @@ def _load_resolved(out_dir: Path, cfg: dict, backend: str) -> dict:
             pass
         if sdk_now and resolved.get("openai_sdk_version") != sdk_now:
             raise SystemExit(
-                f"STALE PREFLIGHT: {pf} was resolved with openai "
-                f"{resolved.get('openai_sdk_version')!r} but this environment has {sdk_now!r}. "
-                "Retry semantics and request serialization are SDK-dependent; re-run --preflight.")
+                f"{pf}: OpenAI SDK version changed "
+                f"({resolved.get('openai_sdk_version')!r} to {sdk_now!r}). Rerun --preflight.")
     return resolved
 
 
@@ -1210,11 +1151,7 @@ def score_base(loaded, cfg, out_dir: Path, rubrics: list[str], reps: int, backen
     # A live batch requires the upstream provider recorded at preflight.
     expected_provider = resolved.get("served_provider")
     if backend == "live" and not offline_cache_only and not expected_provider:
-        raise SystemExit(
-            "the resolved preflight records no served_provider, so the per-call served-upstream "
-            "attestation could not be enforced for a single scored call. Through a router, that "
-            "attestation is the only evidence of WHICH upstream produced a rating. Re-run "
-            "--preflight before scoring; refusing to spend the batch unverified.")
+        raise SystemExit("Missing served_provider in the preflight results. Rerun --preflight.")
 
     expected_fingerprint = resolved.get("system_fingerprint")
     if backend == "live" and not offline_cache_only and not expected_fingerprint:
@@ -1232,10 +1169,7 @@ def score_base(loaded, cfg, out_dir: Path, rubrics: list[str], reps: int, backen
                       (rm if isinstance(rm, str) else None))
     # Check the model identifier independently of the upstream provider.
     if backend == "live" and not offline_cache_only and not returned_model:
-        raise SystemExit(
-            "the resolved preflight records no returned_model, so per-call served-model "
-            "identity could not be enforced for a single scored call. Re-run --preflight "
-            "before scoring; refusing to spend the batch unverified.")
+        raise SystemExit("Missing returned_model in the preflight results. Rerun --preflight.")
 
     wire_dir = out_dir / "wire"
     stats = _new_stats(rubrics)
@@ -1416,9 +1350,8 @@ def _score_runs(instrument, spec, by_run, runs_meta, cache, cache_path, stamp, w
                     continue
                 if offline_cache_only:
                     raise SystemExit(
-                        "OFFLINE-CACHE-ONLY tripwire: cache miss for "
-                        f"{instrument} {ck}. Refusing provider access / synthetic score. "
-                        "Copy the released cache into --out/cache/ first.")
+                        f"--offline-cache-only: missing rating for {instrument} {ck}. "
+                        "Restore the released cache under --out/cache/.")
                 scores, meta = _score_one_rep(instrument, spec, u, rep, caller, backend,
                                               seed_supported, stats, wire_path, token_limit,
                                               expected_model, budget=budget,
@@ -1497,7 +1430,7 @@ def _score_one_rep(instrument, spec, u, rep, caller, backend, seed_supported, st
                 budget.charge(where)      # one simulated request
             meta = _mock_meta(instrument, system, user, seed)
         else:
-            # The budget goes DOWN into the caller so every transport retry is charged too.
+            # The caller counts each HTTP retry separately.
             res = caller.call(system, user, seed, budget=budget, where=where)
             m = _extract_meta(res["resp"])
             m["transient_retries"] = res["transient_retries"]
@@ -1511,15 +1444,9 @@ def _score_one_rep(instrument, spec, u, rep, caller, backend, seed_supported, st
         if expected_model:
             if not got:
                 raise SystemExit(
-                    f"NO RETURNED-MODEL IDENTITY on a scored call {where}: the response carries "
-                    f"no model field, so it cannot be checked against the model frozen at "
-                    f"preflight ({expected_model!r}). Stopping: an unauditable rating must never "
-                    "enter the results.")
+                    f"{where}: missing model in response. Expected {expected_model!r}.")
             if got != expected_model:
-                raise SystemExit(
-                    f"RETURNED-MODEL DRIFT mid-batch: expected {expected_model!r} (frozen at "
-                    f"preflight) but this call returned {got!r} {where}. "
-                    "Stopping: results from two different served models must never be mixed.")
+                raise SystemExit(f"{where}: expected model {expected_model!r}, got {got!r}.")
         # OpenRouter reports the model and upstream provider separately. Compare the
         # provider with preflight and check the backend fingerprint when available.
         sp = meta.get("served_provider")
@@ -1527,18 +1454,9 @@ def _score_one_rep(instrument, spec, u, rep, caller, backend, seed_supported, st
         if expected_provider:
             if not sp:
                 raise SystemExit(
-                    f"NO SERVED-PROVIDER ATTESTATION on a scored call {where}: the response "
-                    f"carries no `provider` field, so the upstream that produced this rating "
-                    f"cannot be identified or checked against the one frozen at preflight "
-                    f"({expected_provider!r}). Stopping: the routing pin is only a guarantee if "
-                    "every call is verified to have been served under it.")
+                    f"{where}: missing provider in response. Expected {expected_provider!r}.")
             if sp != expected_provider:
-                raise SystemExit(
-                    f"SERVED-PROVIDER DRIFT mid-batch: expected {expected_provider!r} (frozen at "
-                    f"preflight, pinned via {PROVIDER_PIN!r}) but this call was served by "
-                    f"{sp!r} {where}. The routing pin did not hold. Stopping: ratings from two "
-                    "different upstreams must never be mixed.\n"
-                    "  * The cache is intact -- nothing already paid for is lost.")
+                raise SystemExit(f"{where}: expected provider {expected_provider!r}, got {sp!r}.")
         fp = meta.get("system_fingerprint")
         _note_fingerprint(stats, instrument, fp)
         if expected_fingerprint and fp and fp != expected_fingerprint:
@@ -1719,10 +1637,8 @@ def run_lock(out_dir: Path):
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SystemExit(
-                f"another cross-judge scoring run already holds the lock on "
-                f"{_repo_rel(out_dir)} ({lock_path.name}). Concurrent runs for one base would "
-                "duplicate paid calls and corrupt output promotion. Wait for it to finish, or "
-                "confirm it died before removing the lock file.")
+                f"Could not acquire {_repo_rel(out_dir)}/{lock_path.name}. "
+                "Check for another scoring process for this tutor model.")
         handle.write(f"{os.getpid()} {_now_utc()}\n")
         handle.flush()
         yield
@@ -1786,9 +1702,7 @@ def promote_outputs(staging: Path, out_dir: Path, names, state_payload: dict) ->
     import shutil
     missing = [n for n in names if not (staging / n).is_file()]
     if missing:
-        raise SystemExit(
-            f"refusing to promote an incomplete output set from {_repo_rel(staging)}: missing "
-            f"{missing}. Nothing was published; the previous outputs stay marked invalid.")
+        raise SystemExit(f"Incomplete results in {_repo_rel(staging)}. Missing files: {missing}.")
     stale = [n for n in _all_promotable_names() if n not in set(names)]
     for name in stale:                      # e.g. a pedagogy detail from a two-rubric run
         p = out_dir / name                  # being superseded by a helpfulness-only run
@@ -1994,7 +1908,7 @@ def _provenance(loaded, scored, cfg, backend, resolved, reps, rubrics) -> dict:
             "supplement/judge_pedagogy_rubric.md":
                 _sha256_file(REPO_ROOT / "supplement/judge_pedagogy_rubric.md"),
         },
-        "source_manifest": {manifest: _sha256_file(REPO_ROOT / manifest)},
+        "source_manifest": {manifest: _sha256_file(REPO_ROOT / "artifact/manifests" / manifest)},
         "expected_counts": {"units": n_units, "rubrics": len(rubrics), "reps": reps,
                             "calls_per_rubric": n_units * reps,
                             "calls_total": n_units * len(rubrics) * reps},
@@ -2083,20 +1997,18 @@ def assert_live_freeze_state() -> str:
     """Require a clean tracked tree at the specified revision for live scoring."""
     freeze = _commit_of(PLAN_FREEZE_TAG)
     if freeze is None:
-        raise SystemExit(
-            f"live scoring requires the freeze tag {PLAN_FREEZE_TAG!r}. Commit the plan, config, "
-            f"implementation, and passing tests, then: git tag {PLAN_FREEZE_TAG}")
+        raise SystemExit(f"Live scoring requires the tag {PLAN_FREEZE_TAG!r}.")
     head = _git("rev-parse", "HEAD")
     if head != freeze:
         raise SystemExit(
-            f"live scoring must run AT the freeze commit: HEAD={str(head)[:12]} but "
-            f"{PLAN_FREEZE_TAG}={str(freeze)[:12]}. Check out the freeze commit before paying.")
+            f"Live scoring requires {PLAN_FREEZE_TAG} ({str(freeze)[:12]}). "
+            f"Current HEAD is {str(head)[:12]}.")
     porcelain = _git("status", "--porcelain") or ""
     dirty = [ln for ln in porcelain.splitlines() if ln.strip() and not ln.startswith("??")]
     if dirty:
         raise SystemExit(
-            "live scoring requires a clean tracked tree (untracked scratch is fine); modified or "
-            "staged tracked files found:\n  " + "\n  ".join(dirty[:20]))
+            "Live scoring requires a clean checkout. Modified tracked files:\n  "
+            + "\n  ".join(dirty[:20]))
     return freeze
 
 
@@ -2110,9 +2022,8 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
     if not manifest_path.exists() or not plan_path.exists():
         if require:
             raise SystemExit(
-                f"live scoring requires the saved plan in {_repo_rel(out_dir)} "
-                "(input_manifest.jsonl + plan.json). Run --manifest-only first, review it, then "
-                "score. The paid batch must be validated against a pre-committed plan.")
+                "Live scoring requires input_manifest.jsonl and plan.json "
+                f"in {_repo_rel(out_dir)}.")
         return
     planned = {}
     for line in manifest_path.read_text().splitlines():
@@ -2125,21 +2036,19 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
         only_p = sorted(set(planned) - set(actual))[:5]
         only_a = sorted(set(actual) - set(planned))[:5]
         raise SystemExit(
-            f"planned units no longer match the reconstruction for {loaded['human_base']}: "
-            f"plan-only {only_p}, run-only {only_a}. The frozen inputs changed since planning; "
-            "refusing the paid batch.")
+            f"Turn mismatch for {loaded['human_base']}. "
+            f"Plan only: {only_p}. Reconstructed only: {only_a}.")
     manifest_bases = {r.get("base") for r in planned.values()}
     if manifest_bases != {loaded["human_base"]}:
         raise SystemExit(
-            f"the saved manifest in {_repo_rel(out_dir)} declares base(s) {sorted(manifest_bases)} "
-            f"but this run scores {loaded['human_base']!r}; refusing the paid batch.")
+            f"Manifest in {_repo_rel(out_dir)} lists {sorted(manifest_bases)}, "
+            f"expected {loaded['human_base']!r}.")
     drifted = [k for k, u in actual.items()
                if planned[k].get("dialogue_sha256") != u["dialogue_sha256"]]
     if drifted:
         raise SystemExit(
-            f"dialogue hash drift on {len(drifted)} unit(s) for {loaded['human_base']} "
-            f"(e.g. {drifted[:3]}). The frozen transcripts or the dialogue reconstruction "
-            "changed since planning; refusing the paid batch.")
+            f"{loaded['human_base']}: dialogue hashes differ from the plan for "
+            f"{len(drifted)} turns, including {drifted[:3]}.")
     # Verify condition and replicate labels separately because they can change without
     # altering the dialogue.
     id_drift = [(k, (planned[k].get("condition"), planned[k].get("replicate_id")),
@@ -2149,11 +2058,8 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
                 or str(planned[k].get("replicate_id")) != str(u["replicate_id"])]
     if id_drift:
         raise SystemExit(
-            f"unit IDENTITY drift on {len(id_drift)} unit(s) for {loaded['human_base']}: the "
-            f"condition/replicate_id recorded in the frozen manifest no longer matches the "
-            f"reconstruction (e.g. {id_drift[:3]} as (key, planned, now)). The raw logs were "
-            "relabelled after planning; refusing the paid batch -- every per-policy result "
-            "would be misclassified.")
+            f"{loaded['human_base']}: condition or replicate ID differs from the plan "
+            f"for {len(id_drift)} turns (key, planned, observed): {id_drift[:3]}.")
     # The manifest pins each source transcript by hash. Verifying it here is the only check that
     # the gitignored raw logs are still byte-identical to what was planned.
     log_sha: dict[str, Optional[str]] = {}
@@ -2161,9 +2067,7 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
     for k, u in actual.items():
         want = planned[k].get("source_log_sha256")
         if not want:
-            raise SystemExit(
-                f"the saved manifest in {_repo_rel(out_dir)} records no source_log_sha256 for "
-                f"{k}; the frozen transcripts cannot be verified. Regenerate the plan.")
+            raise SystemExit(f"Manifest in {_repo_rel(out_dir)} lacks source_log_sha256 for {k}.")
         run_id = u["run_id"]
         if run_id not in log_sha:
             lp = REPO_ROOT / "logs" / run_id / "calls.jsonl"
@@ -2174,9 +2078,8 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
     if log_drift:
         uniq = sorted(set(log_drift))
         raise SystemExit(
-            f"source raw-log drift on {len(uniq)} run(s) for {loaded['human_base']} "
-            f"(e.g. {uniq[:3]} as (run_id, planned, now)). logs/ is gitignored, so this is the "
-            "only guard on the frozen transcripts; refusing the paid batch.")
+            f"{loaded['human_base']}: transcript hashes differ for {len(uniq)} runs "
+            f"(run_id, planned, observed): {uniq[:3]}.")
     plan = json.loads(plan_path.read_text())
     if list(plan.get("rubrics", [])) != list(rubrics) or plan.get("reps") != reps:
         raise SystemExit(
@@ -2197,56 +2100,37 @@ def assert_plan_frozen(loaded, out_dir: Path, rubrics: list[str], reps: int,
     want_out = CANONICAL_OUT[human_base]
     got_out = _repo_rel(out_dir)
     if got_out != want_out:
-        raise SystemExit(
-            f"live scoring must write to the CANONICAL frozen output path for base "
-            f"{human_base!r}: expected {want_out}, got {got_out}. A plan under any other "
-            "directory is not the frozen plan, however self-consistent it looks.")
+        raise SystemExit(f"{human_base}: expected --out {want_out}, got {got_out}.")
 
     want_src = CANONICAL_SOURCE[human_base]
     got_src = loaded["source_results"]
     if got_src != want_src:
-        raise SystemExit(
-            f"live scoring for base {human_base!r} must read the CANONICAL frozen source "
-            f"{want_src}, got {got_src}.")
+        raise SystemExit(f"{human_base}: expected --source-results {want_src}, got {got_src}.")
 
     if list(rubrics) != list(REQUIRED_RUBRICS):
         raise SystemExit(
-            f"live scoring must run exactly the two frozen rubrics {list(REQUIRED_RUBRICS)} "
-            f"(amendment §2); got {list(rubrics)}. A rubric subset is a different design and "
-            "must not be paid for under this freeze.")
+            f"Live scoring requires rubrics {list(REQUIRED_RUBRICS)} in order, got {list(rubrics)}.")
     if reps != REQUIRED_REPS:
-        raise SystemExit(
-            f"live scoring must use exactly {REQUIRED_REPS} repetitions (amendment §5); "
-            f"got {reps}.")
+        raise SystemExit(f"Live scoring requires {REQUIRED_REPS} repetitions, got {reps}.")
 
     frozen_head = _commit_of(freeze_ref)
     if frozen_head is None:
-        raise SystemExit(
-            f"cannot resolve the plan freeze ref {freeze_ref!r}; the paid batch must be bound to "
-            "a committed, tagged plan.")
+        raise SystemExit(f"Cannot resolve the scoring plan revision {freeze_ref!r}.")
 
     for name in FROZEN_PLAN_FILES:
         live_path = out_dir / name
         rel = f"{want_out}/{name}"
         if not live_path.is_file():
-            raise SystemExit(
-                f"missing frozen plan artifact {rel}. Run --manifest-only, review it, commit it, "
-                f"and tag {freeze_ref} before scoring.")
+            raise SystemExit(f"Missing {rel}. Restore this file from {freeze_ref}.")
         frozen = _git_bytes("show", f"{frozen_head}:{rel}")
         if frozen is None:
-            raise SystemExit(
-                f"{rel} does not exist in {freeze_ref} ({str(frozen_head)[:12]}). The plan being "
-                "scored was created after the freeze (it is untracked or was added later); "
-                "refusing the paid batch -- the whole point of the freeze is that the design was "
-                "fixed before any money was spent.")
+            raise SystemExit(f"Missing {rel} in {freeze_ref} ({str(frozen_head)[:12]}).")
         live = live_path.read_bytes()
         if live != frozen:
             raise SystemExit(
-                f"{rel} differs from its frozen version in {freeze_ref} "
-                f"(working tree sha256 {_sha256_text(live.decode('utf-8', 'replace'))[:12]} vs "
-                f"frozen {_sha256_text(frozen.decode('utf-8', 'replace'))[:12]}, "
-                f"{len(live)} vs {len(frozen)} bytes). The frozen plan was edited after tagging; "
-                "refusing the paid batch.")
+                f"{rel} differs from {freeze_ref}. SHA-256 prefixes: "
+                f"{_sha256_text(live.decode('utf-8', 'replace'))[:12]} (local), "
+                f"{_sha256_text(frozen.decode('utf-8', 'replace'))[:12]} (tagged).")
 
     plan = json.loads((out_dir / "plan.json").read_text())
     if plan.get("base") != human_base:
@@ -2272,31 +2156,23 @@ def main() -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", default="configs/models.judge-gpt56.yaml")
     ap.add_argument("--out", required=True, help="results/judge_robustness/gpt-5.6-sol/<base>")
-    ap.add_argument("--source-results", help="a frozen compute_metrics output dir "
-                    "(results/confirmatory / _gpt / _gemini)")
+    ap.add_argument("--source-results", help="confirmatory result directory for this tutor model")
     ap.add_argument("--rubrics", default="helpfulness,pedagogy")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--preflight", action="store_true",
-                    help="synthetic transport preflight (no study text); writes preflight/")
+                    help="test the endpoint with synthetic dialogue")
     ap.add_argument("--manifest-only", action="store_true",
-                    help="OFFLINE: write input_manifest.jsonl + protected-primary.sha256 + plan.json")
+                    help="write the scoring plan and input checksums offline")
     ap.add_argument("--offline-cache-only", action="store_true",
-                    help="reconstruct from the released per-rep cache; a miss aborts")
+                    help="rebuild the results from the released cache without API calls")
     ap.add_argument("--judge-backend", default="live", choices=("live", "mock"),
-                    help="'live' (real GPT-5.6 Sol; needs the configured provider's API-key "
-                         "env var, OPENROUTER_API_KEY) or 'mock' (offline"
-                         "plumbing, synthetic scores -- DO NOT REPORT)")
+                    help="live uses GPT-5.6 Sol via OpenRouter (requires OPENROUTER_API_KEY). "
+                         "Mock generates synthetic ratings offline.")
     ap.add_argument("--max-provider-calls", type=int, default=None,
-                    help="HARD ceiling on HTTP requests for this base, charged before EVERY "
-                         "request including transport retries. Default: planned calls + a "
-                         "10%% allowance covering parse and transport retries together. Set "
-                         "it small for a canary tranche: the run stops at the cap with its "
-                         "cache intact.")
+                    help="cumulative HTTP request limit for this tutor model and provider, "
+                         "including retries. Defaults to planned requests plus 10%%.")
     ap.add_argument("--allow-fingerprint-drift", action="store_true",
-                    help="continue when the served system_fingerprint changes mid-batch "
-                         "(an in-place backend update under the same model ID). Off by "
-                         "default: drift aborts. When on, every fingerprint observed is "
-                         "recorded and the run is marked as spanning multiple backends.")
+                    help="record changes in system_fingerprint and continue scoring")
     ap.add_argument("--verify-protected", action="store_true",
                     help="re-verify protected-primary.sha256 in --out and exit")
     args = ap.parse_args()
@@ -2339,13 +2215,10 @@ def main() -> None:
     if not args.source_results:
         raise SystemExit("--source-results is required for manifest/scoring runs")
     loaded = _load_sessions(args.source_results)
-    # Output isolation: the --out leaf must name the base being scored, so a Sonnet command can
-    # never write into the gpt/ (or any other base's) directory.
     if out_dir.name != loaded["human_base"]:
         raise SystemExit(
-            f"--out leaf {out_dir.name!r} does not match the base being scored "
-            f"({loaded['human_base']!r}, from {loaded['source_results']}). Use "
-            f".../gpt-5.6-sol/{loaded['human_base']} so per-base outputs stay isolated.")
+            f"For {loaded['source_results']}, --out must end in "
+            f"{loaded['human_base']!r}, got {out_dir.name!r}.")
     units_now = _planned_units(loaded)      # reconstructed once, reused by plan check + scoring
     n_units = len(units_now)
 
@@ -2363,19 +2236,15 @@ def main() -> None:
               f"{n * len(rubrics) * args.reps}")
         return
 
-    # ---- scoring pass ----
     _key_env = _provider_cfg(cfg).get("api_key_env")
     if args.judge_backend == "live" and not args.offline_cache_only and not (
             _key_env and os.environ.get(_key_env)):
-        raise SystemExit(
-            f"Live scoring requires {_key_env or '<providers.*.api_key_env>'}. See "
-            "cross-judge-amendment-openrouter-2026-07-20.md for the recorded transport settings.")
+        raise SystemExit(f"Live scoring requires {_key_env or '<providers.*.api_key_env>'}.")
 
     if args.offline_cache_only:
         # Read and validate the released run settings without contacting the provider.
         resolved = {"seed_supported": False, "returned_model": None, "backend": "cache"}
     elif args.judge_backend == "mock":
-        # offline plumbing: synthesize the resolved config
         resolved = run_preflight(cfg, out_dir.parent / "preflight", "mock")
     else:
         resolved = _load_resolved(out_dir, cfg, args.judge_backend)
@@ -2385,7 +2254,6 @@ def main() -> None:
     # A paid batch must run from the frozen tree and against the pre-committed plan.
     if live_paid:
         assert_live_freeze_state()
-        # Verify that the local plan matches the designated revision.
         assert_plan_frozen(loaded, out_dir, rubrics, args.reps)
     assert_plan_matches(loaded, out_dir, units_now, rubrics, args.reps, require=live_paid)
 
@@ -2395,14 +2263,10 @@ def main() -> None:
         pre = verify_protected_hashes(prot)
         if pre:
             raise SystemExit(
-                "PROTECTED-PRIMARY changed since the plan baseline was written:\n  "
-                + "\n  ".join(pre[:20])
-                + "\nRefusing to score: the frozen primary artifacts must be byte-identical.")
+                "Protected primary files changed since planning:\n  " + "\n  ".join(pre[:20]))
     elif live_paid:
         raise SystemExit(
-            f"no protected-primary.sha256 baseline in {_repo_rel(out_dir)}; run --manifest-only "
-            "first so the paid run can verify the frozen artifacts against a pre-committed "
-            "baseline.")
+            f"Live scoring requires protected-primary.sha256 in {_repo_rel(out_dir)}.")
     else:
         write_protected_hashes(prot)   # offline/mock: establish a baseline to verify against
 
@@ -2434,7 +2298,7 @@ def main() -> None:
         # protected-primary must be unchanged BY the run (same baseline, re-verified)
         post = verify_protected_hashes(prot)
         if post:
-            raise SystemExit("PROTECTED-PRIMARY CHANGED during scoring: " + "; ".join(post))
+            raise SystemExit(f"Protected primary files changed during scoring: {', '.join(post)}")
 
         if not completeness["complete"]:
             clear_staging(out_dir)

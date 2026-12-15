@@ -8,7 +8,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ROBUSTNESS_DIR = REPO_ROOT / "results" / "judge_robustness"
-DEFAULT_MANIFEST = REPO_ROOT / "gpt-judge-wire-log-manifest.sha256"
+DEFAULT_MANIFEST = REPO_ROOT / "artifact/manifests/gpt-judge-wire-log-manifest.sha256"
 EXCLUDED_PARTS = {"__pycache__", ".pytest_cache"}
 EXCLUDED_NAMES = {".DS_Store"}
 
@@ -95,6 +95,7 @@ def build(manifest: Path) -> None:
     files = collect()
     refuse_mock_artifacts(files)
     lines = [f"{_sha256(p)}  {p.relative_to(REPO_ROOT).as_posix()}" for p in files]
+    manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text("\n".join(lines) + "\n")
     n_wire = sum(1 for p in files if p.parent.name == "wire")
     n_cache = sum(1 for p in files if p.parent.name == "cache")

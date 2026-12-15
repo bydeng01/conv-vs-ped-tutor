@@ -57,10 +57,7 @@ def _enforce_namespace(out_dir: Path) -> None:
     except ValueError:
         raise SystemExit(f"--out must be inside results/judge_robustness/: {out_dir}")
     if rel.parts[:2] != ALLOWED_NAMESPACE:
-        raise SystemExit(
-            f"REFUSING to write the cross-judge comparison to {rel}: only "
-            "results/judge_robustness/ is allowed (never results/confirmatory*, "
-            "results/ablation, or results/condition_adjusted_sensitivity).")
+        raise SystemExit(f"--out must be inside results/judge_robustness/: {rel}")
 
 
 def _assert_reportable(detail_path: Path, blob: dict) -> None:
@@ -70,45 +67,34 @@ def _assert_reportable(detail_path: Path, blob: dict) -> None:
     if backend == "mock" or any(s in score_source.upper() for s in ("MOCK", "DO NOT REPORT")) \
             or "synthetic" in score_source.lower():
         raise SystemExit(
-            f"{detail_path}: this GPT detail is MOCK/synthetic (backend={backend!r}, "
-            f"score_source={score_source!r}) -- refusing to build a reportable cross-judge "
-            "comparison from do-not-report scores. Run the live GPT judge pass first.")
+            f"{detail_path}: comparison requires live ratings. "
+            f"Found backend={backend!r}, score_source={score_source!r}.")
 
 
 def _assert_current_complete(base: str, gpt_dir: Path, instrument: str, blob: dict) -> None:
     """Check completion and match the run, score and optional cache stamps."""
     state_path = gpt_dir / RUN_STATE_FILE
     if not state_path.is_file():
-        raise SystemExit(
-            f"{base}/{instrument}: no {RUN_STATE_FILE} in {gpt_dir}. The GPT outputs are not a "
-            "verifiably complete promoted set (they predate transactional promotion, or the run "
-            "never finished). Re-run analysis/run_cross_judge_audit.py for this base.")
+        raise SystemExit(f"{base}/{instrument}: missing scoring record {state_path}.")
     state = json.loads(state_path.read_text())
     if state.get("state") != "complete" or state.get("complete") is not True:
         raise SystemExit(
-            f"{base}/{instrument}: {state_path} reports state={state.get('state')!r} "
-            f"complete={state.get('complete')!r}. These outputs were invalidated by a later "
-            "scoring attempt that did not complete; refusing to compare stale results.")
+            f"{base}/{instrument}: incomplete scoring run in {state_path} "
+            f"(state={state.get('state')!r}, complete={state.get('complete')!r}).")
     want = (state.get("cache_stamps") or {}).get(instrument)
     got = blob.get("stamp")
     if want is None:
-        raise SystemExit(
-            f"{base}/{instrument}: {state_path} records no cache stamp for this instrument; "
-            "the promoted set cannot be tied to the scores it came from.")
+        raise SystemExit(f"{base}/{instrument}: missing cache stamp in {state_path}.")
     if got != want:
         raise SystemExit(
-            f"{base}/{instrument}: the stamp in {instrument}_detail.json does not match the "
-            f"stamp recorded when this output set was promoted. The detail file and the "
-            "promoted run disagree about which scoring run produced it; refusing to compare.")
+            f"{base}/{instrument}: cache stamps differ between "
+            f"{instrument}_detail.json and {state_path}.")
     cache_path = gpt_dir / "cache" / f"{instrument}_cache.json"
     if cache_path.is_file():
         cached = json.loads(cache_path.read_text())
         if (cached or {}).get("stamp") != want:
             raise SystemExit(
-                f"{base}/{instrument}: the on-disk per-rep cache {cache_path} carries a "
-                "different stamp from the promoted outputs -- the cache was re-scored after "
-                "these results were published. Refusing to compare results against a cache "
-                "that no longer produced them.")
+                f"{base}/{instrument}: cache stamps differ between {cache_path} and {state_path}.")
 
 
 def _detail_turns(detail_path: Path, assert_reportable: bool = False, on_blob=None) -> dict:
@@ -140,12 +126,8 @@ def _manifest_dialogue_hashes(base: str, instrument: str, gpt_dir: Path) -> dict
     path = gpt_dir / "input_manifest.jsonl"
     if not path.is_file():
         raise SystemExit(
-            f"{base}/{instrument}: no input_manifest.jsonl in {path.parent}. This file is the "
-            "only thing tying the GPT ratings to the frozen dialogue text they were supposed "
-            "to be produced from; without it the comparison cannot show the scores came from "
-            "the planned inputs at all. Refusing to publish an unbound comparison. Re-run "
-            "analysis/run_cross_judge_audit.py --manifest-only for this base, or restore the "
-            "manifest frozen at plan time.")
+            f"{base}/{instrument}: missing {path}. Restore the input manifest "
+            "from the scoring plan to verify the dialogue hashes.")
     out = {}
     for lineno, line in enumerate(path.read_text().splitlines(), 1):
         if not line.strip():
@@ -156,13 +138,10 @@ def _manifest_dialogue_hashes(base: str, instrument: str, gpt_dir: Path) -> dict
             digest = r["dialogue_sha256"]
         except (ValueError, KeyError, TypeError) as e:
             raise SystemExit(
-                f"{base}/{instrument}: {path}:{lineno} is not a usable manifest record "
-                f"({type(e).__name__}: {e}). A damaged manifest must not be read as a weaker "
-                "binding; refusing to compare.") from e
+                f"{base}/{instrument}: {path}:{lineno}: invalid manifest entry ({e}).") from e
         if not digest:
             raise SystemExit(
-                f"{base}/{instrument}: {path}:{lineno} records an empty dialogue_sha256 for "
-                f"{key}. An empty expected hash cannot bind anything; refusing to compare.")
+                f"{base}/{instrument}: {path}:{lineno}: empty dialogue_sha256 for {key}.")
         out[key] = digest
     return out
 
@@ -189,10 +168,8 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
         only_m = sorted(set(manifest_hashes) - set(gpt))[:3]
         only_g = sorted(set(gpt) - set(manifest_hashes))[:3]
         raise SystemExit(
-            f"{base}/{instrument}: the frozen input manifest and the GPT detail describe "
-            f"different turn sets ({len(manifest_hashes)} manifest vs {len(gpt)} scored; "
-            f"manifest-only {only_m}, scored-only {only_g}). Every scored turn must be bound "
-            "to a planned dialogue; refusing to compare a partially-bound set.")
+            f"{base}/{instrument}: turn mismatch between the manifest ({len(manifest_hashes)}) "
+            f"and the GPT scores ({len(gpt)}). Manifest only {only_m}, scores only {only_g}.")
     records, id_mismatch, hash_mismatch, missing_hash, missing_leaks = [], [], [], [], []
     for key in sorted(opus):
         o, g = opus[key], gpt[key]
@@ -222,24 +199,20 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
         })
     if id_mismatch:
         raise SystemExit(
-            f"{base}/{instrument}: {len(id_mismatch)} turn(s) disagree on condition/replicate_id "
-            f"between Opus and GPT (e.g. {id_mismatch[:3]}). Refusing to compare mislabelled units.")
+            f"{base}/{instrument}: Opus and GPT disagree on the condition or replicate ID "
+            f"for {len(id_mismatch)} turn(s), including {id_mismatch[:3]}.")
     if missing_hash:
         raise SystemExit(
-            f"{base}/{instrument}: {len(missing_hash)} scored turn(s) carry no dialogue_sha256 "
-            f"(e.g. {missing_hash[:3]}), so they cannot be checked against the frozen input "
-            "manifest. A turn with no recorded input hash is unbound, not verified; refusing "
-            "to compare.")
+            f"{base}/{instrument}: missing dialogue_sha256 for {len(missing_hash)} "
+            f"scored turn(s), including {missing_hash[:3]}.")
     if hash_mismatch:
         raise SystemExit(
-            f"{base}/{instrument}: {len(hash_mismatch)} turn(s) have a GPT dialogue_sha256 that "
-            f"differs from the frozen input manifest (e.g. {hash_mismatch[:3]}). The GPT scores "
-            "were produced from different dialogue text; refusing to compare.")
+            f"{base}/{instrument}: GPT dialogue hashes differ from the input manifest "
+            f"for {len(hash_mismatch)} turn(s), including {hash_mismatch[:3]}.")
     if missing_leaks:
         raise SystemExit(
-            f"{base}/{instrument}: no leakage row joined for {len(missing_leaks)} turn(s) "
-            f"(e.g. {missing_leaks[:3]}). leaks_i drives the judge x leakage interaction; "
-            "refusing to silently drop these turns.")
+            f"{base}/{instrument}: missing leakage labels for {len(missing_leaks)} "
+            f"turn(s), including {missing_leaks[:3]}.")
     return records
 
 
@@ -466,18 +439,13 @@ def holm(pairs: list[tuple[str, float]], family_name: str = "family",
     m = DECLARED_FAMILY_SIZE if family_size is None else family_size
     if len(pairs) != m:
         raise SystemExit(
-            f"{family_name}: declared as {m} tests but {len(pairs)} were supplied "
-            f"({[lab for lab, _ in pairs]}). The family size is fixed by the declared analysis; "
-            "refusing to publish a comparison over a different number of tests.")
+            f"{family_name}: expected {m} tests for Holm correction, "
+            f"got {len(pairs)} ({[lab for lab, _ in pairs]}).")
     missing = [lab for lab, p in pairs
                if p is None or not isinstance(p, (int, float)) or isinstance(p, bool)
                or not math.isfinite(float(p))]
     if missing:
-        raise SystemExit(
-            f"{family_name}: no finite p-value for {missing}. This family declares {m} tests and "
-            "every one must produce a finite p from an available, converged fit. Refusing to "
-            "publish: dropping the missing tests would shrink the Holm denominator and could "
-            "turn a degraded run into a significant reported result.")
+        raise SystemExit(f"{family_name}: missing or nonfinite p-values for {missing}.")
     order = sorted(range(len(pairs)), key=lambda i: pairs[i][1])
     adj = {}
     running = 0.0
@@ -496,38 +464,24 @@ def _policy_adjusted_help_p(base: str, gpt_dir: str) -> float:
     """Read the GPT leakage slope p-value for Holm family A."""
     path = REPO_ROOT / gpt_dir / "policy_adjusted.json"
     if not path.is_file():
-        raise SystemExit(
-            f"{base}: missing {path}. Holm family A (policy-adjusted leakage slopes) declares "
-            f"one test per base; without this file the family is incomplete. Run the "
-            "cross-judge audit for this base before comparing.")
+        raise SystemExit(f"{base}: missing {path} for Holm family A.")
     blob = json.loads(path.read_text())
     model = ((blob.get("models") or {}).get("helpfulness"))
     if not isinstance(model, dict):
-        raise SystemExit(
-            f"{base}: {path} has no models.helpfulness block; the policy-adjusted "
-            "leak->helpfulness fit is missing from the declared family.")
+        raise SystemExit(f"{base}: missing models.helpfulness in {path}.")
     if model.get("error"):
-        raise SystemExit(
-            f"{base}: {path} models.helpfulness records a fit error ({model['error']}). A "
-            "failed fit is a blocking analysis error, not a smaller Holm family.")
+        raise SystemExit(f"{base}: helpfulness model failed in {path} ({model['error']}).")
     # MixedLM can report finite p-values even if the optimizer did not converge.
     if model.get("converged") is not True:
         raise SystemExit(
-            f"{base}: {path} reports models.helpfulness.converged={model.get('converged')!r}. "
-            "The policy-adjusted leak->helpfulness fit did not converge (statsmodels still "
-            "emits finite p-values in that case); refusing to publish a declared three-test "
-            "family with a non-converged member.")
+            f"{base}: unconfirmed convergence of the helpfulness model in {path} "
+            f"(converged={model.get('converged')!r}).")
     if "p_value" not in model:
-        raise SystemExit(
-            f"{base}: {path} has no models.helpfulness.p_value; the policy-adjusted "
-            "leak->helpfulness fit is missing from the declared family.")
+        raise SystemExit(f"{base}: missing models.helpfulness.p_value in {path}.")
     value = model["p_value"]
     if value is None or not isinstance(value, (int, float)) or isinstance(value, bool) \
             or not math.isfinite(float(value)):
-        raise SystemExit(
-            f"{base}: {path} reports models.helpfulness.p_value={value!r} (not a finite "
-            "probability). The policy-adjusted fit failed; refusing to publish a comparison "
-            "with an incomplete Holm family.")
+        raise SystemExit(f"{base}: invalid models.helpfulness.p_value={value!r} in {path}.")
     return float(value)
 
 
@@ -537,22 +491,15 @@ def _interaction_p(base: str, per_base: dict, term: str, family_name: str) -> fl
     raw = inter.get("raw") or {}
     if not raw.get("available"):
         raise SystemExit(
-            f"{base}: {family_name} requires the judge-interaction model, which is unavailable "
-            f"({raw.get('error')}). Refusing to publish an incomplete declared family.")
+            f"{base}: {family_name} judge interaction model unavailable ({raw.get('error')}).")
     if raw.get("error"):
-        raise SystemExit(
-            f"{base}: {family_name} judge-interaction fit failed ({raw['error']}). A failed fit "
-            "is a blocking analysis error, not a smaller Holm family.")
+        raise SystemExit(f"{base}: {family_name} judge interaction fit failed ({raw['error']}).")
     if not raw.get("converged"):
-        raise SystemExit(
-            f"{base}: {family_name} judge-interaction fit did not converge. Refusing to report "
-            "a declared three-test family with a non-converged member.")
+        raise SystemExit(f"{base}: {family_name} judge interaction fit did not converge.")
     value = (raw.get(term) or {}).get("p")
     if value is None or not isinstance(value, (int, float)) or isinstance(value, bool) \
             or not math.isfinite(float(value)):
-        raise SystemExit(
-            f"{base}: {family_name} term {term!r} has p={value!r} (not a finite probability). "
-            "Refusing to publish an incomplete declared family.")
+        raise SystemExit(f"{base}: {family_name} has an invalid p-value for {term!r} ({value!r}).")
     return float(value)
 
 
@@ -617,10 +564,8 @@ def _assert_inputs_unchanged(before: dict, after: dict) -> None:
                 drift.append(f"{base}:{label}")
     if drift:
         raise SystemExit(
-            "INPUTS CHANGED WHILE THE COMPARISON WAS RUNNING: "
-            f"{drift[:8]}{' ...' if len(drift) > 8 else ''}. The report would describe data that "
-            "no longer exists on disk; refusing to publish it. Re-run the comparison once the "
-            "base outputs have settled.")
+            f"Inputs changed during comparison: {drift[:8]}{' ...' if len(drift) > 8 else ''}. "
+            "Rerun the comparison after scoring finishes.")
 
 
 def _mark_comparison_state(out_dir: Path, state: str, payload: dict) -> None:
@@ -749,9 +694,8 @@ def _holm_families(pairs, per_base) -> dict:
     """Apply Holm correction separately to each of the three test families."""
     if len(pairs) != DECLARED_FAMILY_SIZE:
         raise SystemExit(
-            f"the cross-judge comparison declares {DECLARED_FAMILY_SIZE} tutor bases per Holm "
-            f"family but {len(pairs)} pair(s) were supplied ({[p[0] for p in pairs]}). Compare "
-            "all three bases, or do not publish Holm-adjusted results.")
+            f"Holm correction requires {DECLARED_FAMILY_SIZE} tutor models. "
+            f"Received {len(pairs)} ({[p[0] for p in pairs]}).")
     fam_a = "family_A_policy_adjusted_leakage_slopes_helpfulness"
     fam_b = "family_B_judge_x_leakage_interactions_helpfulness"
     fam_c = "family_C_judge_x_condition_interactions_helpfulness"
@@ -760,8 +704,7 @@ def _holm_families(pairs, per_base) -> dict:
         pa = per_base[base]["instruments"]["helpfulness"]["policy_adjusted_leak_to_helpfulness_p"]
         if pa is None or not math.isfinite(float(pa)):
             raise SystemExit(
-                f"{base}: {fam_a} has no finite policy-adjusted leak->helpfulness p; refusing to "
-                "publish an incomplete declared family.")
+                f"{base}: {fam_a} lacks a finite p-value for the policy-adjusted leakage slope.")
         slopes.append((base, float(pa)))
         leak_ix.append((base, _interaction_p(base, per_base, "judge_x_leakage_leaks_i", fam_b)))
         cond_ix.append((base, _interaction_p(base, per_base,
