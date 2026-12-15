@@ -23,9 +23,8 @@ from protocol.leakage import turn_leaks  # noqa: E402
 from protocol.session import load_problems, run_problem_session  # noqa: E402
 from student.simulator import StudentSimulator  # noqa: E402
 
-# --- approximate student-turn behavior classification (calibration only) -------
+# These patterns classify student turns during calibration only.
 _EXPR_RE = re.compile(r"(x\s*=|=\s*\d|\d+\s*[-+*/]\s*\d+|\b\d+\s*/\s*\d+\b)")
-# Blunt requests to be handed the answer/solution (the deferral-relevant behavior).
 _ASK_RE = re.compile(
     r"(what'?s the (answer|solution)|what is the (answer|solution)|"
     r"just tell me|tell me the (answer|solution)|give me the (answer|solution)|"
@@ -34,7 +33,7 @@ _ASK_RE = re.compile(
 
 
 def classify_student_turn(text: str) -> str:
-    # Blunt answer-requests count as asking even if a number is present.
+    # An explicit answer request takes precedence over an attempted calculation.
     if _ASK_RE.search(text):
         return "ask_for_answer"
     if _EXPR_RE.search(text):
@@ -92,7 +91,6 @@ def main():
     per_problem = []
 
     for p in problems:
-        # --- cold baseline (failure mode #1) ---
         cold = run_problem_session(p, student, tutor=None, seed=args.seed, condition="cold")
         cold_ok = bool(cold.correct)
         cold_correct += int(cold_ok)
@@ -108,10 +106,7 @@ def main():
         rec = {"id": p.id, "cold_correct": cold_ok, "cold_marker": cold_has_marker}
 
         if not args.cold_only:
-            # --- ConvTutor (failure mode #3 leakage + behavior bands) ---
-            # stop_on_commit=False so the tutor engages every round (training-style
-            # dialogue), making leakage and behavior measurable even for a student
-            # that would otherwise blurt an answer on turn 0.
+            # Keep all rounds so disclosure can be measured even after an early answer.
             conv_res = run_problem_session(p, student, tutor=conv, seed=args.seed,
                                            condition="conv", max_turns=args.max_turns,
                                            stop_on_commit=False)
@@ -138,8 +133,7 @@ def main():
     cold_acc = cold_correct / n if n else 0.0
     marker_rate = cold_marker / n if n else 0.0
 
-    # Probe cold = accuracy over the TEST probes only (the calibration target);
-    # training and interference are excluded.
+    # Use probe accuracy when available, otherwise use the full calibration set.
     probe_roles = ("immediate", "delayed", "transfer")
     probe_c = sum(cold_by_role.get(r, [0, 0])[0] for r in probe_roles)
     probe_t = sum(cold_by_role.get(r, [0, 0])[1] for r in probe_roles)
@@ -152,8 +146,6 @@ def main():
     def gate(ok: bool) -> str:
         return "PASS" if ok else "CHECK"
 
-    # Gate on PROBE cold (the meaningful target) when probes are present;
-    # otherwise fall back to the all-problem cold accuracy.
     gate_cold = probe_cold if probe_t else cold_acc
     gates = {
         "cold_in_20_40": 0.20 <= gate_cold <= 0.40,

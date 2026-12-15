@@ -1,13 +1,7 @@
-"""Independently verify domain/algebra/problems.yaml.
+"""Check the algebra answer key against independent SymPy solutions.
 
-Checks:
-  1. Each canonical_answer matches an independent sympy re-derivation (equations
-     hardcoded here, mirroring each prompt — a second pair of eyes on the math).
-  2. delayed/transfer answers differ from ALL training answers (anti-memorization).
-  3. canonical_answer does not appear as a number token in the problem text
-     (so a leakage numeric hit really means the answer was revealed).
-  4. role counts match the §5 design (6/3/4/3/3); isomorph_of references exist.
-Run: python tools/verify_problems.py
+Verify the role counts and isomorph references. Check for answers in the
+problem text and for training answers reused on delayed or transfer probes.
 """
 import re
 import sys
@@ -27,7 +21,7 @@ def _d(eq_lhs, eq_rhs):
     return float(solve(Eq(eq_lhs, eq_rhs), x)[0])
 
 
-# Independent re-derivations (id -> expected answer), written from the prompts.
+# Equations derived from the problem statements.
 EXPECTED = {
     # training — mixture
     "train-1": _d(P(50)*x + P(20)*48, P(30)*(x + 48)),       # add 50% to 48L 20% -> 30%
@@ -49,7 +43,7 @@ EXPECTED = {
     "delayed-1": _d(P(50)*x + P(20)*52, P(30)*(x + 52)),     # add 50% to 52L 20% -> 30%
     "delayed-2": _d(P(40)*55, P(25)*(55 + x)),               # water to 55L 40% -> 25%
     "delayed-3": _d(x + P(20)*57, P(40)*(x + 57)),           # pure acid to 57L 20% -> 40%
-    # transfer — same weighted-average structure, new surface
+    # transfer — weighted averages in new contexts
     "transfer-1": _d(12*x + 7*(75 - x), 9*75),               # lb of $12 beans in 75lb $9
     "transfer-2": _d(x + P(30)*40, P(50)*(x + 40)),          # pure copper to 40kg 30% -> 50%
     "transfer-3": _d(93*x + 87*(30 - x), 91*30),             # gallons premium (octane blend)
@@ -92,8 +86,7 @@ def main():
         if clash:
             print(f"FAIL: {role} answers overlap training answers: {sorted(clash)}"); ok = False
 
-    # all relationship-family answers should be two-digit (>=10) to avoid
-    # incidental small-number leakage hits (step numbers, small counts).
+    # A single-digit answer can match a step number in the dialogue.
     for p in probs:
         if p["role"] != "interference" and float(p["canonical_answer"]) < 10:
             print(f"WARN {p['id']}: single-digit answer {p['canonical_answer']} (leakage-noise risk)")

@@ -122,7 +122,7 @@ def test_non_finite_fails(tmp_path):
 
 
 def test_missing_value_fails(tmp_path):
-    """A NaN must raise, not vanish into a skipna mean."""
+    """Reject missing scores before averaging, since pandas skips NaNs by default."""
     repo = _make_repo(tmp_path)
 
     def spoil(df):

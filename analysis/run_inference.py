@@ -20,8 +20,7 @@ from analysis import inferential as I  # noqa: E402
 
 
 def _repo_rel(p: Path) -> str:
-    """Repo-relative path string for provenance -- never an absolute or home path,
-    so a regenerated inference.json can't leak a local username."""
+    """Use a repository-relative path or the filename for external files."""
     try:
         return str(p.resolve().relative_to(REPO_ROOT.resolve()))
     except ValueError:
@@ -29,10 +28,7 @@ def _repo_rel(p: Path) -> str:
 
 
 def _scrub_paths(s: str) -> str:
-    """Redact the user segment of any absolute home path in the serialized output
-    (e.g. an env/import error that quotes a local install path), so a regenerated
-    file never leaks a username. Only the '/Users/<name>' or '/home/<name>' segment
-    is replaced; the rest of the diagnostic path is kept."""
+    """Redact usernames in absolute home paths."""
     return re.sub(r'(/Users/|/home/)[^/\s"]+', r'\1<user>', s)
 
 
@@ -53,13 +49,7 @@ def _git(*args: str):
 def _provenance(per_session: list[dict], per_replicate: list[dict],
                 freeze_tag: str = "confirmatory-freeze",
                 freeze_commit: str | None = None, base: str = "primary") -> dict:
-    """Stamp the contributing run ids, the pre-registration freeze commit, the
-    analysis-code commit, the tutor base, and the stats-library versions onto every
-    output (§10). `freeze_tag` defaults to the primary; a cross-model base passes its
-    extension freeze tag so its results bind to the extension pre-registration, not the
-    primary's. Only the provenance LABEL changes -- the inference is identical.
-    `freeze_commit` is resolved + validated by the caller (fail-fast on an unresolvable
-    tag); falls back to resolving here only if not supplied."""
+    """Record the runs, study and analysis revisions, tutor model and library versions."""
     run_ids = sorted({r.get("run_id") for r in per_session if r.get("run_id")})
     import scipy  # noqa: PLC0415
     try:
@@ -131,10 +121,7 @@ def main():
             "extracted release artifact also pass its documented --freeze-commit; the "
             "inference provenance must bind to a real freeze commit.")
 
-    # metrics_summary.json is MANDATORY: it carries the analyzed base, the contributing run
-    # list, and the freeze head(s) the runs were collected at. Without it, run_inference
-    # cannot tell a clean compute_metrics output from a hand-assembled / stale CSV dir that
-    # could pool bases or carry the wrong freeze -- so refuse rather than default to primary.
+    # The summary identifies the tutor model, runs and revision used for collection.
     summ_path = d / "metrics_summary.json"
     if not summ_path.exists():
         raise SystemExit(
@@ -147,9 +134,7 @@ def main():
         raise SystemExit(f"unreadable metrics_summary.json in {d}: {e}")
     base = summ.get("base", "primary")
 
-    # Wrong-provenance guards (not just null): a non-primary base must NOT be stamped with the
-    # primary freeze, and the resolved freeze tag must match the freeze the runs were actually
-    # collected at -- so forgetting --freeze-tag on a base result is refused, not mislabeled.
+    # Each additional tutor model has its own preregistration tag.
     if base != "primary" and args.freeze_tag == "confirmatory-freeze":
         raise SystemExit(
             f"results dir base={base!r} but --freeze-tag is the primary 'confirmatory-freeze'. "
@@ -168,7 +153,7 @@ def main():
     per_turn = _read_csv(d / "per_turn.csv")
     if not per_replicate:
         raise SystemExit(f"no per_replicate.csv in {d} — run compute_metrics --judge-helpfulness first")
-    # No smuggled-in rows: every per_session run must be one the summary recorded analyzing.
+    # Check run IDs against the collection summary.
     summ_runs = {r.get("run_id") for r in summ.get("runs", [])}
     ps_runs = {r.get("run_id") for r in per_session if r.get("run_id")}
     if summ_runs and (ps_runs - summ_runs):
@@ -193,7 +178,6 @@ def main():
                       "conversation-clustered signed-rank test for sensitivity."}
     (d / "inference.json").write_text(_scrub_paths(json.dumps(report, indent=2, default=str)))
 
-    # ----- console -----
     print(f"\n=== J1 — paired marginals (n={j1['P1_leakage']['n_replicates']} replicates, "
           f"two-sided Wilcoxon, alpha={I.ALPHA}) ===")
     print(_marginal_line("P1 leakage", j1["P1_leakage"]), "   [predicted conv>ped]")

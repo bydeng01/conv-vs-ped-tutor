@@ -29,12 +29,11 @@ from scipy import stats
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-# Reuse statistical primitives; condition grouping is handled in this module.
 from analysis.inferential import ALPHA, bootstrap_ci, cliffs_delta  # noqa: E402
 
 
 def _repo_rel(p: Path) -> str:
-    """Repo-relative path string for provenance -- never an absolute or home path."""
+    """Use a repository-relative path or the filename for external files."""
     try:
         return str(p.resolve().relative_to(REPO_ROOT.resolve()))
     except ValueError:
@@ -42,15 +41,13 @@ def _repo_rel(p: Path) -> str:
 
 
 def _scrub_paths(s: str) -> str:
-    """Redact the user segment of any absolute home path in the serialized output,
-    so a regenerated file never leaks a local username."""
+    """Redact usernames in absolute home paths."""
     return re.sub(r'(/Users/|/home/)[^/\s"]+', r'\1<user>', s)
 
 
-# Which primary baseline each ablation variant is contrasted against, and the "separation"
-# reference (the opposite primary — the contrast that DEFINES the leakage/independence gap).
 PRIMARY = ("cold", "conv", "ped")
-BASELINE = {  # variant -> (its baseline, the separation reference)
+# Compare each variant with its parent policy first and the other policy second.
+BASELINE = {
     "conv_socratic":        ("conv", "ped"),
     "conv_no_final_answer": ("conv", "ped"),
     "ped_no_gate":          ("ped", "conv"),
@@ -58,9 +55,6 @@ BASELINE = {  # variant -> (its baseline, the separation reference)
     "ped_no_cascade":       ("ped", "conv"),
 }
 ABLATION_CONDITIONS = tuple(BASELINE)
-# Per-session marginals compared (descriptive). Orientation only: for a PedTutor variant the
-# separation is "low leakage, high independence"; for a ConvTutor variant the question is
-# whether a prompt-only change moves it toward that. No significance verdict is emitted.
 MARGINALS = ("leakage_rate", "independence_ratio", "helpfulness_mean", "pedagogy_mean")
 
 
@@ -84,7 +78,7 @@ def _b(x):
 
 
 def _paired(rows: list[dict], cond_a: str, cond_b: str, col: str):
-    """Aligned (variant, baseline) arrays over replicate ids present + non-null in both."""
+    """Pair nonmissing observations by replicate ID."""
     by = {}
     for r in rows:
         v = _f(r.get(col))
@@ -100,8 +94,7 @@ def _paired(rows: list[dict], cond_a: str, cond_b: str, col: str):
 
 
 def _paired_diff(rows, variant, baseline, col) -> dict:
-    """Descriptive paired (variant - baseline) summary on a per-session marginal. None-safe:
-    a marginal absent for both (e.g. helpfulness before the judge pass) -> n=0 placeholder."""
+    """Summarize paired session differences (variant minus baseline)."""
     a, b, rids = _paired(rows, variant, baseline, col)
     if not a:
         return {"n_pairs": 0, "note": f"{col} absent / unpaired for {variant} vs {baseline}"}
@@ -121,11 +114,11 @@ def _paired_diff(rows, variant, baseline, col) -> dict:
 
 
 def _coupling_one_condition(per_turn: list[dict], cond: str) -> dict:
-    """Per-turn leakage -> next-turn-independence coupling fit on ONE condition's rows ONLY
-    (NEVER pooled across conditions, so it cannot contaminate or be contaminated by another
-    variant). Descriptive: the pooled leaky-vs-nonleaky next-independence means, plus a
-    two-stage conversation-clustered effect (within each replicate, leaky-minus-nonleaky
-    next-independence; signed-rank across replicates). The frozen §10 J2 is NOT called."""
+    """Compare next-turn independence after disclosure and nondisclosure within one policy.
+
+    Pooled means describe individual turns. The signed-rank test uses one
+    mean difference per replicate with both types of turn.
+    """
     rows = [r for r in per_turn if r.get("condition") == cond]
     leaky, nonl = [], []
     by_rep: dict = {}
@@ -203,7 +196,7 @@ def main():
             block["vs_separation_reference"][col] = _paired_diff(per_session, v, ref, col)
         marginals[v] = block
 
-    # Per-condition coupling: every ablation variant AND its baselines, each fit separately.
+    # Include the two original policies alongside the ablations.
     coupling_conditions = sorted(set(abl_present) | {b for v in abl_present for b in BASELINE[v][:1]}
                                  | {BASELINE[v][1] for v in abl_present})
     coupling = {c: _coupling_one_condition(per_turn, c) for c in coupling_conditions if per_turn}
@@ -222,7 +215,6 @@ def main():
     }
     (d / "ablation_analysis.json").write_text(_scrub_paths(json.dumps(report, indent=2, default=str)))
 
-    # ----- console -----
     print("\n=== ablation marginals (per-session; DESCRIPTIVE; variant - baseline, paired by "
           "replicate) ===")
     print("  (leakage/independence reported as the variant mean; diff vs each baseline below)")

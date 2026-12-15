@@ -9,8 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW_NAMES = {"calls.jsonl", "confirmatory_meta.json", "full_session_result.json"}
-# All three confirmatory raw-log families and the manifest that pins each. Sonnet was
-# previously omitted; the GPT-5.6 Sol judge reconstructs prompts from all three bases.
+# The second judge uses transcripts from all three tutor models.
 RAW_FAMILIES = {"sonnet": "conf-s0-*", "gpt": "conf-gpt-s0-*", "gemini": "conf-gemini-s0-*"}
 LOG_MANIFESTS = {
     "sonnet": "artifact/manifests/confirmatory-log-manifest.sha256",
@@ -33,9 +32,7 @@ SENSITIVE_PATTERNS = {
         r"['\"](?:account|organization|project|tenant|user)_id['\"]\s*:\s*['\"][^'\"]+['\"]",
         re.IGNORECASE,
     ),
-    # Bare account handles, not just "<key>_id": <value> pairs. Provider errors echo these
-    # back inside free-text messages (OpenRouter's 404 body carries `user_...`), where the
-    # keyed pattern above never sees them.
+    # Provider errors can include account handles in free text.
     "provider account handle": re.compile(
         r"\b(?:user|org|organization|account|proj|project|team)[-_][A-Za-z0-9]{12,}\b"),
     "assigned API key": re.compile(r"\b[A-Z][A-Z0-9_]*API_KEY\s*=\s*[^.\s<][^\s]*"),
@@ -110,8 +107,7 @@ def inventory_failures() -> list[str]:
 GPT_BASES = ("sonnet", "gpt", "gemini")
 GPT_INSTRUMENTS = ("helpfulness", "pedagogy")
 RUN_STATE_FILE = "run_state.json"
-# Keep the verifier dependency-free. Tests compare this inventory with the
-# runner's promoted outputs. Comparison checks bind both judges' inputs.
+# Define the expected files here so verification needs only the standard library.
 COMPARISON_BASES = ("sonnet", "gpt", "gemini")
 REQUIRED_COMPARISON_INPUTS = (
     "opus/per_turn.csv",
@@ -137,9 +133,7 @@ REQUIRED_BASE_OUTPUTS = (
     "pedagogy_detail.json",
 )
 
-# Minimum scientific and provenance inventory, independent of the generated manifest.
-# The builder test checks this list before packaging; recipients check it after
-# extraction. Archive checksums identify the complete delivered archive.
+# Check required files independently of the generated archive manifest.
 REQUIRED_ARTIFACT_PATHS = (
     "ARTIFACT-MANIFEST.sha256",
     "artifact/verify_artifact.py",
@@ -183,16 +177,12 @@ REQUIRED_AFTER_LIVE_JUDGE_PASS = (
 
 
 def live_judge_pass_present(root: Path = None) -> bool:
-    """True once the paid second-judge layer exists, keyed on the same signal `gpt_judge_layer`
-    uses to choose its post-live branch."""
+    """Use the request and score manifest to identify a live second-judge run."""
     return ((root or ROOT) / GPT_WIRE_MANIFEST).is_file()
 
 
 def missing_required_failures() -> list[str]:
-    """Check the extracted tree for required scientific and provenance files.
-
-    A generated manifest cannot detect a file omitted from both the archive
-    and the manifest, so this check uses a separate required-file inventory."""
+    """Find required files missing from the archive, even if the manifest also omits them."""
     required = list(REQUIRED_ARTIFACT_PATHS)
     if live_judge_pass_present():
         required += list(REQUIRED_AFTER_LIVE_JUDGE_PASS)
@@ -201,10 +191,7 @@ def missing_required_failures() -> list[str]:
 
 
 def gpt_base_promotion_failures(base_dir: Path, base: str) -> list[str]:
-    """Check that a packaged base is a complete promoted output set.
-
-    Require the completion marker and agreement between its cache stamps,
-    the detail-file stamps, and the packaged per-repetition caches."""
+    """Verify that the run is complete and its scores and caches share the same stamps."""
     failures = []
     state_path = base_dir / RUN_STATE_FILE
     if not state_path.is_file():
@@ -220,15 +207,12 @@ def gpt_base_promotion_failures(base_dir: Path, base: str) -> list[str]:
             f"complete={state.get('complete')!r}: base {base!r} was packaged with outputs a "
             "later incomplete scoring attempt invalidated")
         return failures
-    # The whole promoted set must be present -- not just the caches and details.
     missing = [name for name in REQUIRED_BASE_OUTPUTS if not (base_dir / name).is_file()]
     if missing:
         failures.append(
             f"base {base!r} is missing promoted output(s) {missing}: "
             f"{state_path.relative_to(ROOT)} claims a complete set, so the archive was "
             "assembled from an incomplete result layer")
-    # ...and the runner's own record of what it promoted must agree with what is required here,
-    # so the two lists cannot drift apart silently.
     promoted = state.get("promoted_outputs")
     if promoted is None:
         failures.append(f"{state_path.relative_to(ROOT)} records no promoted_outputs list")
@@ -245,15 +229,9 @@ def gpt_base_promotion_failures(base_dir: Path, base: str) -> list[str]:
             failures.append(f"{state_path.relative_to(ROOT)} records no cache stamp for "
                             f"{instrument}")
             continue
-        # The packaged layer must be PAID scores. Nothing here used to check the backend, so a
-        # complete three-base MOCK rehearsal plus a (backend-blind) manifest verified as a live
-        # second-judge layer -- with details literally reading "MOCK synthetic -- DO NOT
-        # REPORT". Only "live" certifies: an offline-cache-only reconstruction promotes the
-        # VALIDATED live cache stamps (the runner refuses any other source), so it still says
-        # "live" here; a mock stamp, a missing backend, or a malformed stamp all fail.
+        # Offline reconstruction preserves the original live cache stamp.
         recorded = promoted.get("backend") if isinstance(promoted, dict) else None
-        # strip()+lower(), matching _backends_in -- the wire check and this one must apply the
-        # SAME normalization or a padded value passes one and fails the other.
+        # Normalize backend names as in _backends_in.
         if str(recorded or "").strip().lower() != "live":
             failures.append(
                 f"{state_path.relative_to(ROOT)} promoted stamp for {instrument} records "
@@ -280,8 +258,6 @@ def gpt_base_promotion_failures(base_dir: Path, base: str) -> list[str]:
                         "were published)")
             except json.JSONDecodeError as exc:
                 failures.append(f"unreadable {cache.relative_to(ROOT)}: {exc}")
-    # completeness.json is REQUIRED (it is in REQUIRED_BASE_OUTPUTS) and must affirm completeness
-    # -- it used to be inspected only when it happened to be present.
     completeness = base_dir / "completeness.json"
     if completeness.is_file():
         try:
@@ -292,7 +268,7 @@ def gpt_base_promotion_failures(base_dir: Path, base: str) -> list[str]:
     return failures
 
 
-# The verifier runs independently of the archive builder.
+# These files can exist before scoring starts.
 PRE_LIVE_NAMES = frozenset({"plan.json", "input_manifest.jsonl", "protected-primary.sha256"})
 
 
@@ -301,9 +277,7 @@ def _transient(path: Path, root: Path) -> bool:
 
 
 def _backends_in(obj) -> list[str]:
-    """Every value recorded under a "backend" key, at any depth -- the runner stamps it into
-    many shapes (cache `stamp.backend`, detail top-level, `cache_stamps.<rubric>.backend`,
-    `resolved.backend`, per wire record)."""
+    """Collect judge backends from nested metadata."""
     found = []
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -318,10 +292,10 @@ def _backends_in(obj) -> list[str]:
 
 
 def _file_backends(path: Path) -> list[str] | None:
-    """Backends recorded in one file, or None if it cannot be read as provenance (UNKNOWN --
-    never treated as "mock"). A `wire/` file recording NO backend at all is also UNKNOWN: the
-    live preflight's wire records carry none and are written before its abort gate, so stale
-    mock siblings must not vouch a directory that holds paid records (see the builder)."""
+    """Read recorded backends, returning None for unreadable files or unmarked wire logs.
+
+    A live preflight can write requests before it records the backend.
+    """
     try:
         if path.suffix == ".jsonl":
             found = []
@@ -355,14 +329,13 @@ def _output_dir_of(path: Path, jr: Path) -> Path:
 
 
 def live_gpt_artifacts(jr: Path) -> list[Path]:
-    """Files that must be pinned by the wire/score manifest before they may ship: a directory's
-    files are evidence UNLESS the directory proves it is MOCK. Only "mock" is positively
-    unpaid; live, `offline-cache-only` (reconstructed FROM paid caches), `cache`, unknown,
-    missing and unreadable all fail CLOSED. See the builder for the full rationale."""
+    """Find scoring outputs that require a manifest.
+
+    Exempt a run only if its recorded backends establish that it used mock data alone.
+    """
     if not jr.is_dir():
         return []
-    # Same exclusions as the packaging scope: a file that would never be packaged (.DS_Store,
-    # __pycache__) can never be evidence that requires a manifest. See the builder.
+    # Use the same exclusions as the archive builder.
     files = [p for p in jr.rglob("*")
              if p.is_file() and not p.is_symlink() and not _transient(p, jr)
              and p.name != ".DS_Store"
@@ -390,10 +363,7 @@ def live_gpt_artifacts(jr: Path) -> list[Path]:
 
 
 def gpt_wire_live_failures(base_dir: Path, base: str) -> list[str]:
-    """Require at least one live request record in each packaged wire log.
-
-    Offline cache reconstruction adds no requests; the original live records
-    remain the evidence for the released scores."""
+    """Require a live request in each wire log, including after offline reconstruction."""
     failures = []
     for inst in GPT_INSTRUMENTS:
         wire = base_dir / "wire" / f"{inst}.jsonl"
@@ -419,11 +389,7 @@ def gpt_wire_live_failures(base_dir: Path, base: str) -> list[str]:
 
 
 def gpt_manifest_coverage_failures(manifest: Path, jr: Path) -> list[str]:
-    """Check that manifest entries and packaged second-judge files agree.
-
-    Reject duplicates, paths outside the result directory, parent traversal,
-    and transient or missing files. Checking listed hashes alone would miss
-    unlisted scores added after a manifest was created."""
+    """Check that the manifest lists each packaged second-judge file exactly once."""
     failures = []
     seen: set[str] = set()
     try:
@@ -457,10 +423,7 @@ def gpt_manifest_coverage_failures(manifest: Path, jr: Path) -> list[str]:
 
 
 def gpt_mock_contamination_failures(jr: Path) -> list[str]:
-    """Reject mock records anywhere in a completed second-judge layer.
-
-    Live scoring and offline cache reconstruction are valid provenance.
-    Synthetic fixtures outside the three named bases must also be excluded."""
+    """Check all second-judge directories for mock records, including preflight outputs."""
     failures = []
     if not jr.is_dir():
         return failures
@@ -469,7 +432,7 @@ def gpt_mock_contamination_failures(jr: Path) -> list[str]:
             continue
         recorded = _file_backends(p)
         if recorded and "mock" in recorded:
-            try:                          # scan-root-safe: jr may lie outside this repo
+            try:  # The scan root may lie outside the repository.
                 shown = p.relative_to(ROOT)
             except ValueError:
                 shown = p.relative_to(jr)
@@ -479,16 +442,13 @@ def gpt_mock_contamination_failures(jr: Path) -> list[str]:
 
 
 def gpt_judge_layer() -> tuple[list[str], str]:
-    """Verify the second-judge (GPT-5.6 Sol) layer. Two states are legitimate:
-      * PRE-live: only input manifests / protected hashes -- no live scores, no wire manifest.
-      * POST-live: the wire/score manifest verifies AND all three bases carry both instruments'
-        per-rep caches, detail files, and wire logs.
-    Any other state fails: live artifacts without a manifest are unverifiable, and a manifest
-    without a complete three-base layer would let a partial audit pass as whole."""
+    """Verify GPT-5.6 Sol scores and requests for both rubrics on all three tutor models.
+
+    Before live scoring, the archive may contain the input files alone.
+    """
     manifest = ROOT / GPT_WIRE_MANIFEST
     jr = ROOT / "results" / "judge_robustness"
-    # Inventory counts for the summary line only. Transient files are excluded so a leftover
-    # `cache/tmp.lock.<instrument>_cache.json` is never reported as a packaged score cache.
+    # Exclude temporary files from the summary counts.
     def _inv(pattern):
         return sorted(p for p in jr.glob(pattern)
                       if p.is_file() and not p.is_symlink() and not _transient(p, jr)
@@ -519,10 +479,6 @@ def gpt_judge_layer() -> tuple[list[str], str]:
             if not cache.is_file():
                 failures.append(f"missing GPT per-rep score cache {cache.relative_to(ROOT)} "
                                 "(offline cache-only reconstruction impossible)")
-            # the detail files are covered by REQUIRED_BASE_OUTPUTS in the promotion check below
-        # Named per instrument, not `glob("*.jsonl")`: the docstring's POST-live contract is
-        # that every base carries BOTH instruments' wire logs, and a wildcard let any single
-        # stray .jsonl (a `tmp.` leftover included) stand in for the whole set.
         for inst in GPT_INSTRUMENTS:
             wire = root / base / "wire" / f"{inst}.jsonl"
             if not wire.is_file():
@@ -538,18 +494,12 @@ def gpt_judge_layer() -> tuple[list[str], str]:
 
 
 def comparison_failures(root: Path) -> list[str]:
-    """A packaged cross-judge comparison must be CURRENT with the data it was computed from.
-
-    This check used to fail OPEN in three ways: a missing `comparison.json` returned success even
-    beside a complete run_state; `comparison_sha256` and `inputs` were both optional; and only
-    whatever bases and files happened to be listed were checked. Deleting the report, or
-    stripping its bindings, and rebuilding the inventory manifests therefore produced an archive
-    that verified while its integrity evidence was gone. Everything below is now mandatory."""
+    """Match the comparison report and its inputs for all three models to the run hashes."""
     comparison_dir = root / "comparison"
     report = comparison_dir / "comparison.json"
     state_path = comparison_dir / RUN_STATE_FILE
     if not report.is_file() and not state_path.is_file():
-        return []          # genuinely pre-comparison: legitimate
+        return []  # No comparison has been recorded.
     failures = []
     if not report.is_file():
         return [f"missing {report.relative_to(ROOT)} although "
@@ -628,9 +578,6 @@ def sensitive_findings() -> list[str]:
 
 def main() -> None:
     failures = []
-    # FIRST: presence. Every check below is manifest-derived and therefore blind to a
-    # build-time omission -- see REQUIRED_ARTIFACT_PATHS. Run it before the rest so a
-    # hollowed-out archive fails on what is missing rather than passing on what remains.
     failures.extend(missing_required_failures())
     failures.extend(verify_manifest(ROOT / "ARTIFACT-MANIFEST.sha256", exhaustive=True))
     for family, manifest in LOG_MANIFESTS.items():

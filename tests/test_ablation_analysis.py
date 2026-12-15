@@ -13,8 +13,7 @@ from analysis import ablation_analysis as AA
 
 
 def _session_rows():
-    """3 replicates each of conv / ped / ped_no_gate / conv_socratic. ped separates from
-    conv (low leak, high indep); ped_no_gate stays near ped; conv_socratic sits between."""
+    """Generate three paired replicates for each of four policies."""
     rows = []
     spec = {  # condition -> (leakage, independence) base values
         "conv": (0.80, 0.30),
@@ -39,9 +38,9 @@ def _session_rows():
 
 
 def _turn_rows():
-    """Per-turn rows with a DIFFERENT leak->next-independence pattern per condition, so a
-    correct per-condition fit must not pool: conv leaky turns suppress the next attempt
-    (leaky nti=0, nonleaky nti=1); ped_no_gate does not (leaky nti=1)."""
+    """Give conv and ped_no_gate opposite associations between disclosure and
+    next-turn independence to detect pooling across policies.
+    """
     rows = []
     patt = {  # condition -> (leaky_nti, nonleaky_nti)
         "conv": (0, 1),
@@ -75,18 +74,16 @@ def _turn_rows():
 
 def test_paired_diff():
     rows = _session_rows()
-    # ped_no_gate vs ped (baseline): leakage slightly higher, independence slightly lower
+    # In this sample, disclosure rates increase from ped to ped_no_gate to conv.
     r = AA._paired_diff(rows, "ped_no_gate", "ped", "leakage_rate")
     assert r["n_pairs"] == 3
     assert r["mean_diff_variant_minus_baseline"] > 0
-    # ped_no_gate vs conv (separation reference): leakage MUCH lower -> separation preserved
     r2 = AA._paired_diff(rows, "ped_no_gate", "conv", "leakage_rate")
     assert r2["mean_diff_variant_minus_baseline"] < -0.5
     assert -1.0 <= r2["cliffs_delta_variant_vs_baseline"] <= 1.0
-    # independence: ped_no_gate stays high (near ped, far above conv)
     ri = AA._paired_diff(rows, "ped_no_gate", "conv", "independence_ratio")
     assert ri["mean_diff_variant_minus_baseline"] > 0.4
-    # absent marginal (helpfulness before the judge pass) -> n_pairs 0 placeholder, no crash
+    # Helpfulness is missing before the judge scores the turns.
     rh = AA._paired_diff(rows, "ped_no_gate", "ped", "helpfulness_mean")
     assert rh.get("n_pairs") == 0
 
@@ -96,8 +93,6 @@ def test_coupling_not_pooled():
     conv = AA._coupling_one_condition(turns, "conv")
     png = AA._coupling_one_condition(turns, "ped_no_gate")
     dp_c, dp_p = conv["descriptive_pooled"], png["descriptive_pooled"]
-    # conv: leaky turns suppress next attempt (0) vs non-leaky (1); ped_no_gate: opposite.
-    # If the fit pooled across conditions, these would be IDENTICAL -- they must differ.
     assert dp_c["leaky_next_indep_mean"] == 0.0
     assert dp_c["nonleaky_next_indep_mean"] == 1.0
     assert dp_p["leaky_next_indep_mean"] == 1.0
@@ -135,13 +130,11 @@ def _main_exits(d: Path) -> bool:
 
 
 def test_main_guards_and_output():
-    # a primary-only dir (conv/ped, no ablation conditions) is refused -- this script must
-    # never be mistaken for the frozen §10 inference.
+    # The two primary policies alone do not constitute an ablation.
     prim = _write_dir([r for r in _session_rows() if r["condition"] in ("conv", "ped")], [])
     assert _main_exits(prim)
     shutil.rmtree(prim, ignore_errors=True)
 
-    # a real ablation dir runs and writes a descriptive json with the right labels
     abl = _write_dir(_session_rows(), _turn_rows())
     assert not _main_exits(abl)
     rep = json.loads((abl / "ablation_analysis.json").read_text())
@@ -155,7 +148,6 @@ def test_main_guards_and_output():
     ), "json carries the per-condition coupling (keyed by condition, not pooled)"
     shutil.rmtree(abl, ignore_errors=True)
 
-    # an empty / missing per_session.csv is refused, not a crash
     empty = _write_dir([], [])
     assert _main_exits(empty)
     shutil.rmtree(empty, ignore_errors=True)

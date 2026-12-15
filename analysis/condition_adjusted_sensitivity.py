@@ -70,12 +70,7 @@ def _sha256(path: Path) -> str:
 
 
 def _repo_rel(path: Path) -> str:
-    """Repo-relative path string for provenance -- never an absolute or home path.
-
-    Matches analysis/run_inference.py and analysis/ablation_analysis.py, which both fall
-    back to the bare name. Without the fallback an --output outside the repo raised
-    ValueError from the final progress line, AFTER the report had been written: the work
-    succeeded and the process still exited non-zero."""
+    """Use a repository-relative path or the filename for external files."""
     try:
         return str(path.resolve().relative_to(REPO_ROOT.resolve()))
     except ValueError:
@@ -105,11 +100,7 @@ def _binary(series: pd.Series, name: str) -> pd.Series:
 
 
 def prepare_data(frame: pd.DataFrame, *, source: str = "<dataframe>") -> tuple[pd.DataFrame, dict]:
-    """Validate the input and return only complete ConvTutor/PedTutor rows.
-
-    Cold rows are deliberately excluded before fitting.  Missing required values in an
-    eligible row are an error rather than silently changing the analysis sample.
-    """
+    """Check required fields before selecting ConvTutor and PedTutor rows."""
     missing_columns = sorted(REQUIRED_COLUMNS - set(frame.columns))
     if missing_columns:
         raise ValueError(f"{source} is missing required columns: {missing_columns}")
@@ -153,12 +144,9 @@ def prepare_data(frame: pd.DataFrame, *, source: str = "<dataframe>") -> tuple[p
 
 
 def _selected_optimizer(captured_warnings: list[str]) -> str:
-    """Infer the successful method from statsmodels' documented retry warnings.
+    """Identify the final optimizer from the last MixedLM retry warning.
 
-    MixedLM.fit stores final iteration history but not the optimizer name.  It emits
-    ``Retrying MixedLM optimization with <method>`` before each fallback, so the last
-    retry names the method that produced the returned result.  With no retry, the first
-    requested method produced it.
+    Without a retry, the fit used the first requested method.
     """
     selected = J2_OPTIMIZERS[0]
     retry = re.compile(r"Retrying MixedLM optimization with ([A-Za-z0-9_-]+)")

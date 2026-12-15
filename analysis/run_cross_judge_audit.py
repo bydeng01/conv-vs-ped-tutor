@@ -299,8 +299,7 @@ def _request_contract_sha256(cfg: dict) -> str:
 
 def cache_key(base: str, run_id: str, condition: str, replicate_id, problem_id,
               turn_index, rep: int, dialogue_sha: str) -> str:
-    """Full unit identity + dialogue hash. Two units with coincidentally identical text
-    still differ here (distinct run/problem/turn); a changed dialogue misses (invalidates)."""
+    """Identify a rating by turn, repetition and dialogue hash."""
     return f"{base}|{run_id}|{condition}|{replicate_id}|{problem_id}|{turn_index}|{rep}|{dialogue_sha}"
 
 
@@ -1607,8 +1606,7 @@ def final_output_names(rubrics: list[str]) -> tuple[str, ...]:
 
 
 def _all_promotable_names() -> tuple[str, ...]:
-    """Every file the runner may ever have promoted, regardless of the rubric subset that
-    produced it -- so a helpfulness-only rerun still clears a stale pedagogy detail."""
+    """Include outputs for rubrics that an earlier run may have scored."""
     return final_output_names(list(RUBRICS))
 
 
@@ -1684,8 +1682,7 @@ def invalidate_outputs(out_dir: Path, reason: str, payload: dict) -> list[str]:
 
 
 def discard_outputs(out_dir: Path) -> list[str]:
-    """Delete every previously promoted output. Called when an attempt ends incomplete, so the
-    prior run's results cannot survive as publishable files."""
+    """Remove earlier results if the current run ends incomplete."""
     removed = []
     for name in _all_promotable_names():
         p = out_dir / name
@@ -1704,8 +1701,8 @@ def promote_outputs(staging: Path, out_dir: Path, names, state_payload: dict) ->
     if missing:
         raise SystemExit(f"Incomplete results in {_repo_rel(staging)}. Missing files: {missing}.")
     stale = [n for n in _all_promotable_names() if n not in set(names)]
-    for name in stale:                      # e.g. a pedagogy detail from a two-rubric run
-        p = out_dir / name                  # being superseded by a helpfulness-only run
+    for name in stale:
+        p = out_dir / name
         if p.is_file():
             p.unlink()
     for name in names:
@@ -1717,8 +1714,7 @@ def promote_outputs(staging: Path, out_dir: Path, names, state_payload: dict) ->
 # -------------------------------------------------------------------- derived outputs
 def build_outputs(loaded, scored, completeness, out_dir, cfg, backend, resolved, reps,
                   rubrics) -> None:
-    """Write the final GPT-judge derived files ONLY after completeness passes (else the run
-    stays resumable with just cache + wire on disk)."""
+    """Write tables and analyses for a complete set of GPT ratings."""
     from analysis import inferential as I
 
     human_base = loaded["human_base"]
@@ -1803,7 +1799,7 @@ def build_outputs(loaded, scored, completeness, out_dir, cfg, backend, resolved,
 
 def _judge_inference(per_replicate, per_turn, epi, human_base, rubrics) -> dict:
     from analysis import inferential as I
-    j1 = I.j1(per_replicate)          # includes P2 helpfulness session contrast + legs
+    j1 = I.j1(per_replicate)
     j2 = I.j2(per_turn) if per_turn else {"note": "no per_turn rows"}
     out = {**epi,
            "note": "Sol rated helpfulness and pedagogy on the same turns as Opus. Both analyses "
@@ -1817,13 +1813,12 @@ def _judge_inference(per_replicate, per_turn, epi, human_base, rubrics) -> dict:
 
 
 def _pedagogy_contrast(per_replicate) -> dict:
-    """Session-level ConvTutor vs PedTutor pedagogy contrast (manipulation check), same
-    descriptive summaries as the other paired marginals. Predicted direction ped>conv."""
+    """Check whether PedTutor received higher pedagogy ratings in paired sessions."""
     from analysis import inferential as I
     conv, ped, rids = I._paired(per_replicate, "pedagogy_mean")
     if not conv:
         return {"note": "no paired pedagogy_mean rows"}
-    res = I.paired_test(conv, ped, predicted_sign=-1)  # ped>conv (manipulation check)
+    res = I.paired_test(conv, ped, predicted_sign=-1)
     res["n_replicates"] = len(rids)
     res["framing"] = "manipulation check (PedTutor designed around the pedagogy rubric); NOT " \
                      "independent validation"
@@ -1963,8 +1958,7 @@ PROTECTED_RESULT_DIRS = (
 
 
 def write_protected_hashes(path: Path) -> None:
-    """SHA-256 of every protected primary file (source/config/rubric + all files under the
-    five protected result dirs), for before/after verification around the paid run."""
+    """Record checksums of the primary study files for comparison after scoring."""
     lines = []
     for f in PROTECTED_SOURCE_FILES:
         p = REPO_ROOT / f
@@ -2060,8 +2054,7 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
         raise SystemExit(
             f"{loaded['human_base']}: condition or replicate ID differs from the plan "
             f"for {len(id_drift)} turns (key, planned, observed): {id_drift[:3]}.")
-    # The manifest pins each source transcript by hash. Verifying it here is the only check that
-    # the gitignored raw logs are still byte-identical to what was planned.
+    # The manifest covers transcripts stored outside version control.
     log_sha: dict[str, Optional[str]] = {}
     log_drift = []
     for k, u in actual.items():
@@ -2219,7 +2212,7 @@ def main() -> None:
         raise SystemExit(
             f"For {loaded['source_results']}, --out must end in "
             f"{loaded['human_base']!r}, got {out_dir.name!r}.")
-    units_now = _planned_units(loaded)      # reconstructed once, reused by plan check + scoring
+    units_now = _planned_units(loaded)
     n_units = len(units_now)
 
     if args.manifest_only:
@@ -2295,7 +2288,7 @@ def main() -> None:
                             allow_fingerprint_drift=args.allow_fingerprint_drift)
         completeness = check_completeness(scored, args.reps)
 
-        # protected-primary must be unchanged BY the run (same baseline, re-verified)
+        # Check the primary files again after scoring.
         post = verify_protected_hashes(prot)
         if post:
             raise SystemExit(f"Protected primary files changed during scoring: {', '.join(post)}")
@@ -2322,8 +2315,7 @@ def main() -> None:
                       f"parse_failures: {pr['parse_failures']})")
             raise SystemExit(2)
 
-        # Build into a staging directory, then promote the verified-complete set atomically.
-        # `tmp.` prefix: covered by the namespace .gitignore and skipped by the artifact builder.
+        # The archive builder excludes staged files.
         staging = out_dir / f"{STAGING_PREFIX}{os.getpid()}"
         clear_staging(out_dir)
         try:

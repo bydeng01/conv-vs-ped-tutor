@@ -125,8 +125,7 @@ def test_openai_forwards_reasoning_effort_as_top_level_field():
 
 
 def test_openai_null_temperature_is_omitted_not_sent_as_null():
-    """An explicit `temperature: null` in the spec must OMIT the parameter, not send
-    JSON null; a numeric value is still sent; a missing key keeps the 0.4 default."""
+    """A null temperature selects the provider default. A missing key uses 0.4."""
 
     def _client_and_call(temp_value, has_key):
         role_spec = {

@@ -70,7 +70,7 @@ class _Student:
         return comp.text
 
     def say_user(self, content: str):
-        # Avoid consecutive user messages (Anthropic-safe).
+        # Keep user and assistant messages alternating.
         if self.msgs and self.msgs[-1]["role"] == "user":
             self.msgs[-1]["content"] += "\n\n" + content
         else:
@@ -110,7 +110,7 @@ def _run_training(stu: _Student, problem: Problem, tutor, seed: int,
 
 
 def _run_probe(stu: _Student, problem: Problem) -> ItemResult:
-    """Untutored probe answered from carried memory."""
+    """Run an untutored probe with the student's conversation history."""
     stu.say_user(f"Now solve this problem on your own (no tutor):\n{problem.prompt.strip()}")
     text = stu._reply(problem, tutored=False, committing=False, tag="student_probe")
     final = extract_final_answer(text)
@@ -132,16 +132,16 @@ def run_full_session(problems: list[Problem], client: ModelClient, tutor,
         for p in by_role.get(role, []):
             if role == "training" and tutor is not None:
                 n_tutor, t_tokens, t_calls = _run_training(stu, p, tutor, seed, max_train_turns)
-                # training answer is not scored
+                # Tutored training answers do not count toward probe accuracy.
                 res.items.append(ItemResult("training", p.id, None, False, 0, n_tutor,
                                             tutor_tokens=t_tokens, n_model_calls=t_calls))
                 res.tutor_tokens += t_tokens
                 res.n_model_calls += t_calls
             else:
-                # training-in-cold and every probe phase are untutored
+                # The cold condition also uses the probe procedure for training.
                 item = _run_probe(stu, p)
                 res.items.append(item)
 
     res.student_tokens = stu.tokens
-    res.total_tokens = stu.tokens + res.tutor_tokens   # tutor_tokens accumulated above
+    res.total_tokens = stu.tokens + res.tutor_tokens
     return res

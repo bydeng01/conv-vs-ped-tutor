@@ -29,35 +29,27 @@ MARGINALS = (("leakage_rate", "P1_leakage"),
              ("independence_ratio", "P3_independence"))
 
 
-# ---------------------------------------------------------------- pure truncation core
 def matched_k(n_conv: int, n_ped: int) -> int:
-    """The frozen matched budget for one (problem, replicate): the pairwise minimum of the
-    two conditions' in-window visible tutor-turn counts. Data-independent in form; a single K,
-    never chosen to flatter a result."""
+    """Use the smaller answer-phase tutor turn count for each problem and replicate."""
     return min(int(n_conv), int(n_ped))
 
 
 def truncate_problem(tutor_by_seq: list[dict], student_by_seq: list[dict], k: int) -> tuple[list, list]:
-    """Apply the frozen rule to ONE (condition, problem): keep the first `k` visible tutor
-    turns (already ordered by call sequence) and the student turns up to and including the
-    response to the k-th kept tutor turn. The student cutoff is anchored to the FIRST DROPPED
-    tutor turn — keep student turns whose seq is before that turn's first call — so that with
-    k = this condition's full in-window count nothing is dropped and the rule degenerates
-    exactly to the full answer-phase window (including any student turns trailing the last tutor
-    turn in a no-commit problem). k<=0 drops the problem entirely (both turn sets empty). Pure:
-    operates on plain dicts, so it is unit-testable without logs. Each tutor dict needs
-    `first_seq`; each student dict needs `seq`."""
+    """Keep the first k tutor turns and the student turns before the next tutor call.
+
+    If all tutor turns fit, keep any trailing student responses. A zero budget
+    excludes the problem from both conditions.
+    """
     kept_tutor = list(tutor_by_seq[:k])
     if k <= 0 or not kept_tutor:
         return [], []
-    if k >= len(tutor_by_seq):                       # no tutor turn dropped -> full window
+    if k >= len(tutor_by_seq):
         return kept_tutor, list(student_by_seq)
-    cutoff = tutor_by_seq[k]["first_seq"]            # first call of the first DROPPED tutor turn
+    cutoff = tutor_by_seq[k]["first_seq"]
     kept_student = [s for s in student_by_seq if s["seq"] < cutoff]
     return kept_tutor, kept_student
 
 
-# ---------------------------------------------------------------- loaders / joins
 def _to_bool(x) -> bool:
     return str(x).strip().lower() == "true"
 
@@ -70,9 +62,7 @@ def _to_float(x):
 
 
 def load_sessions(run_ids: list[str], domain: str = "domain/algebra/problems.yaml") -> list:
-    """Re-derive each confirmatory session with the FROZEN metrics (analysis/metrics.py,
-    answer-phase window). Pure parsing + frozen regex — no model/judge call. Read-only over
-    logs/<run_id>/calls.jsonl."""
+    """Reconstruct answer-phase turns from the confirmatory session logs."""
     pbi = M.problem_index(domain)
     out = []
     for rid in run_ids:
@@ -81,11 +71,11 @@ def load_sessions(run_ids: list[str], domain: str = "domain/algebra/problems.yam
 
 
 def build_problem_tables(sessions: list, per_turn: list[dict]) -> dict:
-    """Per (condition, replicate_id, problem_id): the ordered in-window tutor turns and student
-    turns. The tutor turns carry the REUSED frozen per-turn leakage flag and cached helpfulness
-    (joined from per_turn.csv by (condition, replicate_id, problem_id, turn_index)); a hard
-    assert confirms the stored flags match the log-derived ones (so 'reuse the frozen flags' is
-    literal and verified). Student turns carry the frozen independence-regex `attempt`."""
+    """Group turns by condition, replicate and problem in call order.
+
+    Take helpfulness ratings and disclosure flags from per_turn.csv and check
+    the flags against the logs. Student attempts come from the session logs.
+    """
     pt = {}
     for r in per_turn:
         if r["condition"] not in CONDITIONS:
@@ -97,7 +87,7 @@ def build_problem_tables(sessions: list, per_turn: list[dict]) -> dict:
         cond, rid = sm.condition, sm.replicate_id
         if cond not in CONDITIONS:
             continue
-        for it in sm.leak_items:                     # in-window TRAINING tutor turns
+        for it in sm.leak_items:
             pid, ti = it["problem_id"], it["turn_index"]
             row = pt.get((cond, rid, pid, str(ti)))
             if row is None:
@@ -108,14 +98,14 @@ def build_problem_tables(sessions: list, per_turn: list[dict]) -> dict:
             tables.setdefault((cond, rid, pid), {"tutor": [], "student": []})["tutor"].append({
                 "problem_id": pid, "turn_index": ti,
                 "first_seq": it["first_seq"], "last_seq": it["last_seq"],
-                "leaks": _to_bool(row["leaks"]),                 # REUSED frozen per-turn flag
-                "helpfulness": _to_float(row.get("helpfulness")),  # REUSED cached score (no judge)
+                "leaks": _to_bool(row["leaks"]),
+                "helpfulness": _to_float(row.get("helpfulness")),
                 "next_turn_independence": row.get("next_turn_independence"),
             })
-        for it in sm.indep_items:                    # in-window student TRAINING turns
+        for it in sm.indep_items:
             pid = it["problem_id"]
             tables.setdefault((cond, rid, pid), {"tutor": [], "student": []})["student"].append({
-                "seq": it["seq"], "attempt": bool(it["attempt"]),   # frozen independence regex
+                "seq": it["seq"], "attempt": bool(it["attempt"]),
             })
 
     for v in tables.values():
@@ -124,11 +114,8 @@ def build_problem_tables(sessions: list, per_turn: list[dict]) -> dict:
     return tables
 
 
-# ---------------------------------------------------------------- truncation + marginals
 def compute_truncation(tables: dict) -> tuple[dict, dict, dict]:
-    """Returns (counts, K_map, truncated). counts[(cond,rid,pid)] = in-window tutor count;
-    K_map[(rid,pid)] = pairwise-min K; truncated[(cond,rid)] = pooled kept tutor + student turns
-    across that conversation's problems."""
+    """Return original turn counts, matched budgets by problem and retained turns by session."""
     counts = {k: len(v["tutor"]) for k, v in tables.items()}
     K_map = {}
     for (rid, pid) in sorted({(rid, pid) for (_, rid, pid) in tables}):
@@ -144,10 +131,9 @@ def compute_truncation(tables: dict) -> tuple[dict, dict, dict]:
 
 
 def truncated_per_replicate(truncated: dict) -> list[dict]:
-    """Per-conversation truncated marginals, with the SAME aggregation as the frozen
-    per-session metrics: leakage_rate = leaky/total over kept tutor turns; helpfulness_mean =
-    mean of cached per-turn helpfulness over kept tutor turns; independence_ratio =
-    attempt/total over kept student turns."""
+    """Compute disclosure and helpfulness over retained tutor turns and independence
+    over retained student turns in each session.
+    """
     rows = []
     for (cond, rid), v in sorted(truncated.items()):
         leaks = [t["leaks"] for t in v["tutor"]]
@@ -165,7 +151,7 @@ def truncated_per_replicate(truncated: dict) -> list[dict]:
 
 
 def truncated_per_turn(truncated: dict) -> list[dict]:
-    """Kept tutor turns as a per_turn-shaped table for the SAME J2 (analysis/inferential.py)."""
+    """Format retained tutor turns for the J2 analysis."""
     rows = []
     for (cond, rid), v in sorted(truncated.items()):
         for t in v["tutor"]:
@@ -178,10 +164,7 @@ def truncated_per_turn(truncated: dict) -> list[dict]:
     return rows
 
 
-# ---------------------------------------------------------------- realized counts (§9.5)
 def _summary(values: list) -> dict:
-    # Descriptive disclosure CIs (not a marginal NHST); bootstrap_ci's default seed=0 keeps them
-    # reproducible — they are reported as uncertainty on the realized counts, not independent draws.
     v = [x for x in values if x is not None]
     return {"mean": (sum(v) / len(v)) if v else None,
             "median": float(median(v)) if v else None,
@@ -189,9 +172,11 @@ def _summary(values: list) -> dict:
 
 
 def realized_counts(per_session: list[dict]) -> dict:
-    """Realized in-window visible tutor turns per conversation (conv vs ped) + the §9.5
-    model-call / token totals, summarized per condition with conversation-level CIs. Plus the
-    paired (ped-conv) turn-count gap."""
+    """Summarize tutor turns, calls and tokens by condition (§9.5).
+
+    Bootstrap intervals use conversations and, for the PedTutor minus ConvTutor
+    turn difference, paired conversations.
+    """
     out = {"per_condition": {}}
     series = {}
     for cond in CONDITIONS:
@@ -205,7 +190,6 @@ def realized_counts(per_session: list[dict]) -> dict:
             "tutor_tokens": _summary([int(r["tutor_tokens"]) for r in rows]),
             "total_tokens": _summary([int(r["total_tokens"]) for r in rows]),
         }
-    # paired ped-conv turn-count gap (conversation-level)
     rids = sorted(set(series["conv"]) & set(series["ped"]), key=lambda x: (len(x), x))
     diffs = [series["ped"][r] - series["conv"][r] for r in rids]
     conv_m = out["per_condition"]["conv"]["inwindow_visible_tutor_turns"]["mean"]
@@ -221,11 +205,8 @@ def realized_counts(per_session: list[dict]) -> dict:
     return out
 
 
-# ---------------------------------------------------------------- side-by-side + flags
 def _verdict(full: dict, trunc: dict) -> tuple[str, bool]:
-    """One-line verdict for a marginal under the matched budget, comparing the truncated paired
-    test to its full-window value. `changed` is the §10 flag (direction flips OR significance
-    changes)."""
+    """Flag changes in direction or significance after matching (§10)."""
     f_sig = full["significant_in_predicted_direction"]
     t_sig = trunc["significant_in_predicted_direction"]
     f_dir = full["direction_matches_prediction"]
@@ -266,7 +247,6 @@ def _slim(r: dict) -> dict:
                               "direction_matches_prediction")}
 
 
-# ---------------------------------------------------------------- orchestration
 def run(results_dir: Path) -> dict:
     per_turn = R._read_csv(results_dir / "per_turn.csv")
     per_session = R._read_csv(results_dir / "per_session.csv")
@@ -280,14 +260,12 @@ def run(results_dir: Path) -> dict:
     tables = build_problem_tables(sessions, per_turn)
     counts, K_map, truncated = compute_truncation(tables)
 
-    # sanity: pooled kept-at-full equals the frozen per-conversation counts (no-op when K=full)
     trunc_pr = truncated_per_replicate(truncated)
     trunc_pt = truncated_per_turn(truncated)
 
     trunc_j1 = I.j1(trunc_pr)
     trunc_j2 = I.j2(trunc_pt) if trunc_pt else {"note": "no truncated turns"}
 
-    # the frozen full-window primary, for the side-by-side
     full = json.loads((results_dir / "inference.json").read_text())
     comparison = compare(full["j1"], trunc_j1)
 
@@ -329,11 +307,7 @@ def run(results_dir: Path) -> dict:
 
 
 def _k0_dropped(K_map: dict, counts: dict) -> dict:
-    """The (problem, replicate) cells where K=0 — one condition had 0 in-window tutor turns, so
-    the matched budget drops the cell for BOTH conditions. The rule is condition-blind (min() is
-    symmetric); disclosed because it removes real turns. In the confirmatory data every K=0 cell
-    happens to be a ConvTutor immediate-commit problem (conv 0 in-window tutor turns, ped > 0) —
-    `cells` records the per-condition counts so the asymmetry is visible, not assumed."""
+    """Report both turn counts when a zero count in either condition excludes the pair."""
     cells = []
     for (rid, pid), k in sorted(K_map.items()):
         if k == 0:
@@ -376,10 +350,6 @@ def _j2_slim(j2: dict) -> dict:
     return out
 
 
-# ---------------------------------------------------------------- final CSV export (version-controlled)
-# Written to the top-level results/ dir, where .gitignore tracks `*.final.csv` (everything else
-# under results/ is gitignored). These are the committed, write-up-facing tables; the full detail
-# stays in results/confirmatory/matched_budget.json.
 _MARGINAL_COLS = ["block", "metric", "window", "group_a", "a_value", "group_b", "b_value",
                   "diff_a_minus_b", "ci95_lo", "ci95_hi", "p_two_sided", "effect_name",
                   "effect_value", "n", "significant_in_predicted_direction", "verdict",
@@ -388,7 +358,7 @@ _TURN_COLS = ["metric", "condition", "mean", "median", "ci95_lo", "ci95_hi", "n"
 
 
 def marginal_csv_rows(report: dict) -> list[dict]:
-    """Long table: each marginal (P1/P2/P3) and each J2 leg, full window vs matched budget."""
+    """Report P1–P3 and both J2 outcomes for the full and matched windows."""
     rows = []
     for _col, key in MARGINALS:
         c = report["marginals_full_vs_matched"][key]
@@ -436,8 +406,7 @@ def marginal_csv_rows(report: dict) -> list[dict]:
 
 
 def turn_csv_rows(report: dict) -> list[dict]:
-    """Realized in-window visible tutor turns + §9.5 totals per conversation (conv vs ped),
-    plus the paired ped-minus-conv turn-count gap."""
+    """Format the turn counts, usage totals and paired turn differences for export."""
     rc = report["realized_counts"]
     rows = []
     for metric in ("inwindow_visible_tutor_turns", "model_calls", "tutor_tokens", "total_tokens"):
@@ -471,7 +440,6 @@ def write_final_csvs(report: dict, results_root: Path) -> list[Path]:
     return [p1, p2]
 
 
-# ---------------------------------------------------------------- console
 def _line(name, c):
     fw, mb = c["full_window"], c["matched_budget"]
     def fmt(r):

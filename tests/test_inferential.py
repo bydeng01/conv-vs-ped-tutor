@@ -25,7 +25,7 @@ def test_bootstrap():
 
 
 def test_paired_test():
-    # conv uniformly above ped -> significant in predicted (+1) direction
+    # ConvTutor scores higher in every pair.
     conv = [0.50, 0.55, 0.60, 0.45, 0.52, 0.58, 0.49, 0.61, 0.47, 0.53]
     ped = [0.10, 0.12, 0.08, 0.05, 0.11, 0.09, 0.07, 0.13, 0.06, 0.10]
     r = I.paired_test(conv, ped, predicted_sign=+1)
@@ -33,10 +33,10 @@ def test_paired_test():
     assert r["direction_matches_prediction"]
     assert r["cliffs_delta_conv_vs_ped"] > 0.9
     assert r["n_conv_gt_ped"] == 10
-    # same data, but the PREDICTION was conv<ped -> not significant in predicted dir
+    # Reverse the prediction while keeping the scores fixed.
     r2 = I.paired_test(conv, ped, predicted_sign=-1)
     assert not r2["significant_in_predicted_direction"]
-    # near-tie, mixed signs -> not significant
+    # Near tie with both positive and negative differences.
     a = [4.70, 4.89, 5.00, 5.00, 4.56, 4.44, 4.53, 4.74, 4.06, 5.00]
     b = [4.85, 4.91, 4.96, 4.63, 4.78, 4.87, 4.58, 4.79, 4.62, 4.99]
     r3 = I.paired_test(a, b, predicted_sign=+1)
@@ -44,14 +44,13 @@ def test_paired_test():
 
 
 def test_wilcoxon_known_p():
-    # n=6 paired replicates, every conv>ped -> two-sided EXACT signed-rank p = 2/2^6.
+    # With all n differences positive, the exact two-sided p-value is 2/2^n.
     conv = [0.60, 0.70, 0.80, 0.50, 0.90, 0.65]
     ped = [0.10, 0.20, 0.15, 0.05, 0.30, 0.12]
     r = I.paired_test(conv, ped, predicted_sign=+1)
     assert approx(r["p_two_sided"], 0.03125, tol=1e-12)
     assert r["n"] == 6
     assert approx(r["wilcoxon_W"], 0.0)
-    # n=8 all-positive -> 2/2^8 = 0.0078125
     a8 = [1, 2, 3, 4, 5, 6, 7, 8]
     b8 = [x - 0.5 for x in a8]
     r8 = I.paired_test(a8, b8, predicted_sign=+1)
@@ -72,7 +71,7 @@ def _per_rep(cond, rid, leak, indep, help_):
 
 
 def test_j1_verdict():
-    # all three separate cleanly AND P2 (helpfulness) significant conv>ped -> supported
+    # All three contrasts favor the predicted direction.
     rows = []
     for r in range(10):
         rows.append(_per_rep("conv", r, 0.50 + 0.01 * r, 0.30 + 0.01 * r, 4.6 + 0.01 * r))
@@ -83,31 +82,23 @@ def test_j1_verdict():
     assert out["P2_helpfulness"]["significant_in_predicted_direction"]
     assert out["joint_J1"]["J1_marginal_supported"]
 
-    # P1/P3 separate but P2 REVERSED (ped>conv) -> J1 not supported
+    # Only helpfulness (P2) reverses direction.
     rows2 = []
     for r in range(10):
         rows2.append(_per_rep("conv", r, 0.50, 0.30, 4.0 + 0.01 * r))
-        rows2.append(_per_rep("ped", r, 0.05, 0.70, 4.3 + 0.01 * r))  # ped more helpful
+        rows2.append(_per_rep("ped", r, 0.05, 0.70, 4.3 + 0.01 * r))
     out2 = I.j1(rows2)
     assert not out2["P2_helpfulness"]["significant_in_predicted_direction"]
     assert not out2["joint_J1"]["J1_marginal_supported"]
 
 
 def _planted_turns():
-    """Synthetic per-turn rows with a planted coupling: leaky turns are rated higher and
-    are followed by lower next-turn independence.
-
-    The independence leg is planted at CONCORDANCE, not at 1.0. A deterministic
-    leaky <-> not-independent mapping is perfectly separable: the binary mixed model fits a
-    boundary solution whose standard error collapses to zero, so the p-value comes back nan
-    (or 0.0, depending on the linear-algebra backend) and
-    `significant_in_predicted_direction` is not well defined. That made this check pass on
-    macOS/Accelerate and fail on Linux/OpenBLAS while testing nothing either way. At 0.90 the
-    planted effect is unambiguous (coef ~ -0.77, p ~ 1e-118) and the fit is well posed, so
-    the assertion is now about signal recovery rather than about which backend happens to
-    divide by a zero standard error."""
+    """Give turns that disclose the answer higher helpfulness ratings and lower
+    next-turn independence.
+    """
     rows = []
     rng = __import__("random").Random(0)
+    # Perfect concordance would leave no residual variation in independence.
     concordance = 0.90
     for rep in range(10):
         for prob in range(6):
@@ -134,14 +125,12 @@ def test_j2_recovers_signal():
     out = I.j2(_planted_turns())
     h, n = out["leak_to_helpfulness"], out["leak_to_next_independence"]
     hc, nc = h["cluster_summary"], n["cluster_summary"]
-    # cluster-summary is scipy-only and always runs (no statsmodels needed)
     assert hc["mean_within_replicate_effect"] > 0
     assert h["operative_significant_in_predicted_direction"]
     assert nc["mean_within_replicate_effect"] < 0
     assert n["operative_significant_in_predicted_direction"]
     assert out["J2_supported"]
     assert h["descriptive_pooled"]["n_leaky"] > 0
-    # statsmodels is a required dependency (requirements.txt); the crossed model must run.
     me = h["mixed_effects"]
     assert me.get("available") and "coef" in me, "crossed mixed model ran (statsmodels required dep)"
     assert me["coef"] > 0
@@ -152,9 +141,9 @@ def test_j2_recovers_signal():
 
 
 def _planted_crossed(beta):
-    """Per-turn rows with genuine replicate AND problem random intercepts plus a known
-    fixed effect `beta` of leakage on the (continuous) helpfulness outcome, so the crossed
-    mixed model has a hand-set target estimate to recover (not just a sign)."""
+    """Simulate helpfulness with disclosure effect beta and random intercepts
+    for replicates and problems.
+    """
     rng = __import__("random").Random(1)
     rep_eff = {r: rng.gauss(0, 0.5) for r in range(10)}
     prob_eff = {q: rng.gauss(0, 0.3) for q in range(6)}
@@ -190,12 +179,9 @@ def test_j2_mixed_recovers_estimate():
 
 
 def _planted_binary_crossed(delta):
-    """Per-turn rows with a BINARY next_turn_independence outcome carrying a known risk
-    difference `delta` for leaky turns (plus replicate+problem variation), so the crossed
-    linear-probability mixed model has a hand-set target to recover on the binary leg
-    (mirrors _planted_crossed, which pins the continuous helpfulness leg). helpfulness is
-    set deterministically here so it consumes no RNG draw and does not perturb the
-    Bernoulli sequence that defines the binary outcome."""
+    """Simulate binary next-turn independence with risk difference delta for disclosure
+    and random intercepts for replicates and problems.
+    """
     rng = __import__("random").Random(3)
     rep_eff = {r: rng.uniform(-0.10, 0.10) for r in range(10)}
     prob_eff = {q: rng.uniform(-0.08, 0.08) for q in range(6)}
@@ -235,9 +221,7 @@ def test_verdict_mapping():
     rng = __import__("random").Random(2)
     rows = []
     for r in range(10):
-        # P1: conv leaks much more (clean separation -> supported)
-        # P2 (live): helpfulness near-tie / slightly reversed (-> not supported)
-        # P3 (manip check): independence near-tie (-> inconclusive)
+        # Only disclosure (P1) differs substantially between policies.
         rows.append(
             _per_rep(
                 "conv",
@@ -257,7 +241,7 @@ def test_verdict_mapping():
             )
         )
     j1 = I.j1(rows)
-    j2 = I.j2(_planted_turns())  # a supported coupling
+    j2 = I.j2(_planted_turns())
     V = {row["claim"].split(" ")[0]: row["verdict"] for row in I.verdict(j1, j2)}
     assert V["P1"] == "supported"
     assert V["P2"] == "not supported"

@@ -335,10 +335,10 @@ def _mean_var(records, key) -> float | None:
 
 
 def _fit_crossed(df: pd.DataFrame, outcome: str) -> dict:
-    """Fit `outcome ~ leaks_i + C(condition)` with crossed replicate+problem random
-    intercepts (the frozen condition-adjusted spec, generalized to an arbitrary continuous
-    outcome). Returns the leaks_i (judge x leakage) and C(condition)[T.ped] (judge x policy)
-    terms with coef/se/ci/p, convergence, optimizer, and cell counts."""
+    """Estimate how disclosure and policy relate to the difference between judges.
+
+    The model uses crossed random intercepts for replicate and problem.
+    """
     try:
         import statsmodels.formula.api as smf
     except Exception as e:  # noqa: BLE001
@@ -377,14 +377,12 @@ def _fit_crossed(df: pd.DataFrame, outcome: str) -> dict:
 
 
 def interaction_models(records: list[dict], instrument: str) -> dict:
-    """Raw and within-judge/base standardized judge-interaction fits on score_difference."""
+    """Compare raw scores and scores standardized within each judge and tutor model."""
     df = pd.DataFrame([r for r in records if r["opus_mean"] is not None
                        and r["gpt_mean"] is not None and r["leaks_i"] is not None])
     if df.empty:
         return {"available": False, "error": "no complete rows"}
     df["score_difference"] = df["gpt_mean"] - df["opus_mean"]
-    # scale-use sensitivity: standardize each judge's per-turn means within this base, then
-    # difference the z-scores (removes a pure additive/scale shift between the two judges).
     def _z(col):
         s = df[col]
         sd = s.std(ddof=0)
@@ -396,8 +394,7 @@ def interaction_models(records: list[dict], instrument: str) -> dict:
 
 
 def difference_of_differences(records: list[dict], instrument: str, seed: int = 0) -> dict:
-    """Replicate-level [(Conv-Ped)_GPT - (Conv-Ped)_Opus]: ten values, mean, bootstrap CI,
-    paired two-sided signed-rank."""
+    """Compare the two judges' ConvTutor minus PedTutor contrasts by replicate."""
     by_rep: dict[str, dict] = {}
     for r in records:
         if r["opus_mean"] is None or r["gpt_mean"] is None:

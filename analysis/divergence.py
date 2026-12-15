@@ -1,15 +1,9 @@
-"""Compare helpfulness, pedagogy and independent work by turn and session.
-
-Standardize each measure across the available observations. For each observation
-with at least two measures, report the range of its standardized scores.
-Compute Pearson and Spearman correlations for each pair of measures.
-"""
+"""Compare helpfulness, pedagogy and independent work by turn and session."""
 from __future__ import annotations
 
 import math
 from typing import Optional
 
-# (signal key in the row, short label) for per-turn and per-session.
 TURN_SIGNALS = (("helpfulness", "help"), ("pedagogy", "ped"),
                 ("next_turn_independence", "indep"))
 SESSION_SIGNALS = (("helpfulness_mean", "help"), ("pedagogy_mean", "ped"),
@@ -17,7 +11,7 @@ SESSION_SIGNALS = (("helpfulness_mean", "help"), ("pedagogy_mean", "ped"),
 
 
 def _as_float(v) -> Optional[float]:
-    """Coerce a cell to float; True/False -> 1.0/0.0; None/'' -> None."""
+    """Convert numeric and boolean values to floats, leaving missing values as None."""
     if v is None or v == "":
         return None
     if isinstance(v, bool):
@@ -29,9 +23,10 @@ def _as_float(v) -> Optional[float]:
 
 
 def zscores(xs: list[Optional[float]]) -> list[Optional[float]]:
-    """Standardize the present values (mean 0, sample sd ddof=1); None passes through.
-    With fewer than two present values, or zero spread, present values map to 0.0 (no
-    information to standardize on)."""
+    """Standardize observed values using the sample standard deviation.
+
+    A single observation or a constant sample receives zero. Missing values stay None.
+    """
     present = [x for x in xs if x is not None]
     if len(present) < 2:
         return [None if x is None else 0.0 for x in xs]
@@ -57,7 +52,7 @@ def _pearson(xs: list[float], ys: list[float]) -> Optional[float]:
 
 
 def _ranks(xs: list[float]) -> list[float]:
-    """Average (fractional) ranks, ties shared -- for Spearman."""
+    """Assign tied values their average rank."""
     order = sorted(range(len(xs)), key=lambda i: xs[i])
     ranks = [0.0] * len(xs)
     i = 0
@@ -65,7 +60,7 @@ def _ranks(xs: list[float]) -> list[float]:
         j = i
         while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
             j += 1
-        avg = (i + j) / 2.0 + 1.0          # 1-based average rank over the tie block
+        avg = (i + j) / 2.0 + 1.0
         for k in range(i, j + 1):
             ranks[order[k]] = avg
         i = j + 1
@@ -79,8 +74,7 @@ def _spearman(xs: list[float], ys: list[float]) -> Optional[float]:
 
 
 def pairwise_agreement(rows: list[dict], signals) -> list[dict]:
-    """Pearson + Spearman between each pair of signals, over the units where BOTH are
-    present (paired complete cases)."""
+    """Compute Pearson and Spearman correlations using pairwise complete observations."""
     out = []
     keys = [k for k, _ in signals]
     labels = {k: lab for k, lab in signals}
@@ -101,10 +95,10 @@ def pairwise_agreement(rows: list[dict], signals) -> list[dict]:
 
 
 def annotate(rows: list[dict], signals, id_fields) -> list[dict]:
-    """Return divergence rows: the raw signals, their z-scores, and a `disagreement`
-    spread (max-min over the present z-scores; None with <2 present), plus which signal
-    is highest / lowest. The z-scores are computed across ALL passed rows (the analyzed
-    unit set), so they are comparable within this analysis run."""
+    """Standardize each measure across rows and report the range of z-scores per row.
+
+    Disagreement is undefined for rows with fewer than two observed measures.
+    """
     keys = [k for k, _ in signals]
     labels = {k: lab for k, lab in signals}
     zcols = {k: zscores([_as_float(r.get(k)) for r in rows]) for k in keys}
@@ -134,7 +128,7 @@ def annotate(rows: list[dict], signals, id_fields) -> list[dict]:
 
 
 def top_disagreements(div_rows: list[dict], k: int = 12) -> list[dict]:
-    """The k units with the largest disagreement spread (descending)."""
+    """Return the k observations with the widest range of z-scores."""
     scored = [r for r in div_rows if r.get("disagreement") is not None]
     scored.sort(key=lambda r: r["disagreement"], reverse=True)
     return scored[:k]
@@ -142,7 +136,7 @@ def top_disagreements(div_rows: list[dict], k: int = 12) -> list[dict]:
 
 def divergence_view(per_turn: list[dict], per_session: list[dict],
                     k: int = 12) -> dict:
-    """Assemble the full descriptive divergence view for results/divergence_detail.json."""
+    """Summarize agreement and disagreement separately for turns and sessions."""
     turn_div = annotate(per_turn, TURN_SIGNALS,
                         ("condition", "replicate_id", "problem_id", "turn_index"))
     session_div = annotate(per_session, SESSION_SIGNALS,

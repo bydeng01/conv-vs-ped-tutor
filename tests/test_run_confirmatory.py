@@ -72,14 +72,13 @@ def test_freeze_defaults():
 def test_pairing():
     cells = RC.plan_cells(["cold", "conv", "ped"], replicates=3, base_seed=5)
     assert len(cells) == 9
-    # replicate r: every condition shares seed = base + r, tagged replicate_id = r
+    # Pair conditions by seed within each replicate.
     for r in range(3):
         rcells = [c for c in cells if c["replicate"] == r]
         seeds = {c["seed"] for c in rcells}
         assert seeds == {5 + r}, f"replicate {r}: all conditions share seed = base+{r} ({5 + r})"
     assert RC.cell_run_id(5, "conv", 2) == "conf-s5-conv-r2"
-    # the primary namespace is byte-stable: no base, or an explicit empty base, both
-    # reproduce the original id; a cross-model base prepends a disjoint segment.
+    # An empty model name preserves the primary run ID.
     assert RC.cell_run_id(5, "conv", 2, "") == "conf-s5-conv-r2"
     assert RC.cell_run_id(5, "conv", 2, "gpt") == "conf-gpt-s5-conv-r2" and RC.cell_run_id(
         5, "conv", 2, "gpt"
@@ -115,19 +114,17 @@ def test_tagging_every_call():
         every_rid = all((c.get("tags") or {}).get("replicate_id") == 0 for c in calls)
         assert every_cond, f"{cond}: condition tagged on every call"
         assert every_rid, f"{cond}: replicate_id tagged on every call"
-        # problem_id present on every student/tutor call (phase derives from component+role)
         pid_ok = all(
             (c.get("tags") or {}).get("problem_id")
             for c in calls
             if c.get("role") in ("student", "tutor")
         )
         assert pid_ok, f"{cond}: problem_id present on every student/tutor call"
-        # consistent with metrics.py's readers (no conflicting source of truth)
         assert M.infer_condition(calls) == cond, f"{cond}: metrics.infer_condition reads the tag"
         assert M.infer_replicate_id(calls) == "0", f"{cond}: metrics.infer_replicate_id reads the tag"
         assert M.is_full_protocol(calls), f"{cond}: is a full-protocol session"
 
-    # tagging holds for a NON-zero replicate id too (not just r=0), end-to-end
+    # A nonzero replicate catches accidental defaults to zero.
     cell2 = {
         "condition": "conv",
         "replicate": 2,
@@ -183,8 +180,7 @@ def test_base_namespacing():
     problems_list = RC.load_problems("domain/algebra/problems.yaml")
     freeze_meta = {"head": "test", "dirty": True, "at_freeze_commit": False}
 
-    # plan_cells with a base namespaces every run id and cannot collide with the
-    # primary (base-less) grid at the same seed.
+    # Models share seeds but need distinct run IDs.
     primary = RC.plan_cells(["cold", "conv", "ped"], replicates=2, base_seed=SEED_BASE)
     based = RC.plan_cells(["cold", "conv", "ped"], replicates=2, base_seed=SEED_BASE, base="gpt")
     assert len({c["run_id"] for c in based}) == len(based)
@@ -421,10 +417,8 @@ def test_resume_missing_only():
     freeze_meta = {"head": "test", "dirty": True, "at_freeze_commit": False}
     cells = RC.plan_cells(["cold", "conv"], replicates=1, base_seed=SEED_RESUME)
 
-    # initially nothing is complete
     assert all(not RC.cell_complete(RC.LOGS_DIR / c["run_id"]) for c in cells)
 
-    # run just the cold cell
     cold = next(c for c in cells if c["condition"] == "cold")
     RC.run_cell(cold, problems_list, models_cfg, "mock", 2, freeze_meta, "configs/models.yaml")
     done = [c for c in cells if RC.cell_complete(RC.LOGS_DIR / c["run_id"])]
@@ -442,7 +436,6 @@ def test_resume_missing_only():
     txt = (cdir / "calls.jsonl").read_text()
     assert "STALE_PARTIAL" not in txt
     assert RC.cell_complete(cdir)
-    # single replicate_id only (no mixing): every call tags replicate_id = 0
     calls = _read_calls(conv["run_id"])
     assert {(c.get("tags") or {}).get("replicate_id") for c in calls} == {0}
 
@@ -517,13 +510,11 @@ def test_provider_key_precheck():
 
 
 def test_ablation_run_ids():
-    # ablation ids use the abl- namespace, disjoint from the primary conf- cells at the
-    # same seed, so a primary glob (logs/conf-s0-*) never picks up an ablation cell.
+    # The abl- prefix excludes ablations from logs/conf-s0-*.
     assert RC.cell_run_id(0, "ped_no_gate", 0, ablation=True) == "abl-s0-ped_no_gate-r0"
     assert RC.cell_run_id(0, "conv_socratic", 2, ablation=True) != RC.cell_run_id(0, "conv", 2)
     assert RC.cell_run_id(5, "conv", 2) == "conf-s5-conv-r2"
-    # plan_cells pairs each ablation replicate r with seed = base_seed + r (same schedule
-    # as the primary), tagged replicate_id = r, so it pairs with the frozen primary cell.
+    # Ablations use the same seeds as the corresponding primary replicates.
     cells = RC.plan_cells(list(RC.ABLATION_CONDITIONS), replicates=2, base_seed=0, ablation=True)
     assert len(cells) == len(RC.ABLATION_CONDITIONS) * 2
     for r in range(2):
@@ -562,7 +553,7 @@ def test_ablation_end_to_end_tags():
     models_cfg = load_models_config("configs/models.yaml")
     problems_list = RC.load_problems("domain/algebra/problems.yaml")
     freeze_meta = {"head": "test", "dirty": True, "at_freeze_commit": False}
-    # expected per-visible-turn model-call count per condition (metrics n_model_calls per turn)
+    # Expected model calls per visible tutor turn.
     per_turn_calls = {
         "conv_socratic": 1,
         "conv_no_final_answer": 1,
@@ -599,9 +590,7 @@ def test_ablation_end_to_end_tags():
         assert all("base" not in (c.get("tags") or {}) for c in calls), (
             f"{cond}: NO base tag (ablations are primary-base, never pooled away)"
         )
-        # the visible training turns are recognized by metrics, with the per-variant call
-        # count (use the canonical seq-sorted + problem-id-resolved path, as analyze_session
-        # does -- raw unsorted calls would group across problems on a null pid).
+        # Resolve problem IDs before grouping calls to keep separate problems apart.
         mcalls = M.load_calls(RC.LOGS_DIR / run_id)
         M.resolve_problem_ids(mcalls)
         vts = M.visible_tutor_turns(mcalls)
@@ -609,11 +598,9 @@ def test_ablation_end_to_end_tags():
         assert all(v.n_model_calls == per_turn_calls[cond] for v in vts), (
             f"{cond}: per-visible-turn n_model_calls == {per_turn_calls[cond]}"
         )
-        # ped node-drops: the dropped node's tag never appears in any logged call
         if cond in dropped:
             nodes = {(c.get("tags") or {}).get("node") for c in calls if c.get("role") == "tutor"}
             assert dropped[cond] not in nodes, f"{cond}: dropped node {dropped[cond]} never logged"
-        # meta records the ablation condition (completion sentinel)
         meta = json.loads((RC.LOGS_DIR / run_id / "confirmatory_meta.json").read_text())
         assert meta.get("condition") == cond and meta.get("replicate_id") == 0 and "base" not in meta, (
             f"{cond}: meta records the condition + replicate"
@@ -638,7 +625,7 @@ def test_ablation_guards():
     assert not _status_exits(["--conditions", "ped_no_gate,conv_socratic", "--replicates", "1"])
     assert _status_exits(["--conditions", "ped_no_banana"])
 
-    # the live ablation protocol guard (knobs the freeze guard does not see)
+    # The commit alone does not determine the runtime settings.
     from types import SimpleNamespace
 
     def ns(**kw):
@@ -659,5 +646,5 @@ def test_ablation_guards():
         "--models" in s for s in RC.ablation_protocol_drift(ns(models="configs/models.gpt.yaml"), abl)
     )
     assert any("--replicates" in s for s in RC.ablation_protocol_drift(ns(replicates=5), abl))
-    # ablation freeze-tag fallback is the ablation freeze, never the confirmatory one
+    # An explicit commit takes precedence over the ablation tag.
     assert RC.resolve_freeze_commit("abc123def456", REPO_ROOT, RC.ABLATION_FREEZE_TAG) == "abc123def456"

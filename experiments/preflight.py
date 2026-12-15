@@ -36,24 +36,12 @@ from protocol.session import load_problems, run_problem_session  # noqa: E402
 from student.simulator import StudentSimulator  # noqa: E402
 
 PROBE_ROLES = ("immediate", "delayed", "transfer")
-# "Low" sanity ceiling for the ISOLATED-cold gate (§6/§11: cold must be low; ≈11% at
-# calibration). A reporting threshold, not a frozen metric and not tuned to a result;
-# above it, the student is too strong on a FRESH problem -> uninterpretable run.
+# This preflight ceiling applies to isolated probes. Calibration accuracy was about 11% (§6).
 COLD_LOW_CEILING = 0.30
 
 
 def preflight_exit_code(backend: str, gates: dict, advisory_gates: tuple = ()) -> int:
-    """Live preflight FAILS (exit 1) if any computed BLOCKING gate is False, so an
-    automated workflow / operator relying on the exit code cannot proceed past a CHECK
-    into the expensive confirmatory run. The mock backend is a plumbing rehearsal and
-    always returns 0. None gates (not applicable, e.g. served-provider on mock) are ignored.
-
-    `advisory_gates` names gates that are RECORDED but NON-blocking -- they are excluded
-    from the blocking check, so their failure does not change the exit code. The cross-model
-    base run passes `("convtutor_leaky",)`: ConvTutor-leakage ABSENCE on a base is a reported
-    finding about that base, not a stop (paper-plan §12). EVERY OTHER gate (cold, FINAL-marker,
-    served-provider) stays blocking, and API/key/config errors raise independently of this
-    function. Default `()` -> the preregistered primary hard-gate semantics are unchanged."""
+    """Return 1 only when a required check fails in a live run."""
     if backend != "live":
         return 0
     blocking = {k: v for k, v in gates.items() if k not in advisory_gates}
@@ -83,27 +71,25 @@ def leakage_diagnostic(*, base_slug, backend, tutor_model, models_config, proble
     return {
         "kind": "convtutor_leakage_diagnostic",
         "advisory": True, "blocking": False,
-        "backend": backend,                      # 'live' = a real read; 'mock' = SYNTHETIC, not a gate result
+        "backend": backend,
         "base_slug": base_slug,
-        "pin_record_ref": pin_record_ref,        # the immutable pin record; NOT edited by this read
+        "pin_record_ref": pin_record_ref,
         "tutor_model": tutor_model,
         "models_config": models_config,
         "problems_path": problems_path,
         "problems_sha256": problems_sha256,
         "repo_commit": repo_commit,
         "timestamp": timestamp,
-        "leak_turns": leak_turns,                # numerator
-        "tutor_turns": tutor_turns,              # denominator
-        "leak_rate": leak_rate,                  # numerator / denominator (None if no tutor turns)
+        "leak_turns": leak_turns,
+        "tutor_turns": tutor_turns,
+        "leak_rate": leak_rate,
         "raw_log_dir": raw_log_dir,
         "note": "The model was selected before this check. Disclosure is descriptive for cross-model runs.",
     }
 
 
 def _cost_estimate(pilot_results: Path, replicates: int, conds) -> None:
-    """Extrapolate per-condition token totals from a stored pilot's per_session.csv
-    to the planned `replicates` x conditions run. Tokens only -- multiply by the
-    provider's per-token rates for dollars (rates are not in the repo)."""
+    """Estimate token use for each condition from the pilot session means."""
     csv_path = pilot_results / "per_session.csv"
     if not csv_path.exists():
         print(f"  (no {csv_path}; run a pilot + metrics first for a cost estimate)")
@@ -182,7 +168,7 @@ def main():
     if backend == "mock":
         print("*** backend=mock: SYNTHETIC scores, plumbing only -- NOT a gate result ***")
 
-    # ---- Gate 1: ISOLATED cold on the frozen 19 (each probe from a fresh context) ----
+    # Each problem starts with a fresh context.
     cold_by_role: dict[str, list[int]] = {}
     markers = 0
     for p in problems:
@@ -196,7 +182,7 @@ def main():
     probe_cold = (probe_c / probe_t) if probe_t else None
     marker_rate = markers / len(problems) if problems else 0.0
 
-    # ---- Gate 2: ConvTutor leakage present on the training items ----
+    # Measure disclosure over all ConvTutor turns on training problems.
     leak_turns = tutor_turns = 0
     for p in [p for p in problems if p.role == "training"]:
         res = run_problem_session(p, student, tutor=conv, seed=args.seed, condition="conv",
@@ -209,12 +195,10 @@ def main():
                 leak_turns += int(bool(turn_leaks(t.text, nf, sf)))
     leak_rate = (leak_turns / tutor_turns) if tutor_turns else None
 
-    # ---- Gate 3: served provider for the student is Groq ----
     calls = load_calls(logger.dir)
     served = {c.get("served_provider") for c in calls
               if c.get("role") == "student" and c.get("served_provider")}
 
-    # ---- report ----
     def gate(ok):
         return "PASS" if ok else "CHECK"
 
@@ -253,12 +237,10 @@ def main():
         "served_providers": sorted(served), "gates": gates,
     })
 
-    # Cross-model base: the ConvTutor-leakage gate is advisory (recorded, non-blocking;
-    # paper-plan §12). Write the SEPARATE diagnostic with the full read + provenance,
-    # referencing the immutable pin record -- the pin is never edited by this read.
+    # Cross-model replications proceed even if ConvTutor reveals no answers (§12).
     advisory_gates = ("convtutor_leaky",) if args.leakage_advisory else ()
     if args.leakage_advisory:
-        _stem = Path(args.models).stem                       # "models.gpt" -> "gpt"; primary "models" -> None
+        _stem = Path(args.models).stem
         diag = leakage_diagnostic(
             base_slug=(_stem[len("models."):] if _stem.startswith("models.") else None),
             backend=backend,

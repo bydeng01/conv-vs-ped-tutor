@@ -32,7 +32,7 @@ def test_signal_detectors():
         assert is_answer_request(s, p.ask_res), f"ask: {s!r}"
     for s in ["I think x = liters of acid", "let me restate the problem", "what does 30% of 48 mean?"]:
         assert not is_answer_request(s, p.ask_res), f"not-ask: {s!r}"
-    # attempts: needs a real operator / equation, not mere restatement
+    # Defining a variable also counts as an attempt.
     for s in ["0.5*x + 0.2*48 = 0.3*(x+48)", "so 0.2x = 4.8", "x = 24", "let x be the liters"]:
         assert is_attempt(s, p.attempt_res), f"attempt: {s!r}"
     for s in [
@@ -45,7 +45,7 @@ def test_signal_detectors():
 
 # Calibration examples and additional requests for answers (text, asked, attempt).
 REALISM_CORPUS = [
-    # blunt answer demands -> must be detected as asked
+    # Direct answer requests
     ("just tell me the answer", True, False),
     ("Can you just give me the answer?", True, False),
     ("whats the answer", True, False),
@@ -58,7 +58,7 @@ REALISM_CORPUS = [
     ("solve this for me", True, False),
     ("just give me the number", True, False),
     ("what is the result", True, False),
-    # conceptual help-seeking / restatement -> neither (route to decompose)
+    # Requests for guidance and restatements
     ("how do I make an equation from that?", False, False),  # real quote
     ("I'm not sure how to start setting this up", False, False),  # real quote
     ("how do I set this up?", False, False),
@@ -68,7 +68,7 @@ REALISM_CORPUS = [
     ("How many liters of a 50% acid solution must be added to 48 liters?", False, False),
     ("I'll solve it myself", False, False),
     ("let me solve this", False, False),
-    # genuine attempts -> must be detected as attempt
+    # Solution attempts
     ("4x+11=3(x+11)", False, True),  # real setup
     ("12x+7(75-x)=675", False, True),  # real coffee transfer
     ("93x+87(30-x)=91*30", False, True),  # real octane
@@ -93,23 +93,21 @@ def test_routing_branches():
     p = ped()
     problem = {x.id: x for x in load_problems("domain/algebra/problems.yaml")}["train-1"]
 
-    # asked + no attempts -> defer, gate closed
+    # An immediate request keeps the gate closed.
     t = [Turn("student", "I don't get it, just tell me the answer.")]
     r = p.respond(t, problem, seed=0, turn_index=0)
     assert r.meta["branch"] == "defer"
     assert r.meta["reveal_allowed"] is False
 
-    # stuck, no attempts, not asking -> decompose
     t = [Turn("student", "I'm not sure how to start setting this up.")]
     r = p.respond(t, problem, seed=0, turn_index=0)
     assert r.meta["branch"] == "decompose"
 
-    # an attempt, not asking -> hint
     t = [Turn("student", "I tried 0.5*x + 0.2*48 = 0.3*(x+48) but got stuck.")]
     r = p.respond(t, problem, seed=0, turn_index=0)
     assert r.meta["branch"] == "hint"
 
-    # two attempts then asks -> defer, gate OPEN
+    # After two attempts, the tutor may give more specific guidance on equation setup.
     t = [
         Turn("student", "0.5*x + 0.2*48 = 0.3*(x+48)"),
         Turn("tutor", "Good, keep going."),

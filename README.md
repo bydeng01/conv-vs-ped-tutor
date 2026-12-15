@@ -1,4 +1,8 @@
+<div align="center">
+
 # Rethinking LLM-Judged Helpfulness as a Pedagogy Signal
+
+*A Pre-Registered Audit Across Tutor Models*
 
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -6,26 +10,50 @@
 [![arXiv](https://img.shields.io/badge/arXiv-2607.28128-b31b1b.svg)](https://arxiv.org/abs/2607.28128)
 [![Docker](https://img.shields.io/badge/Docker-supported-2496ED.svg?logo=docker&logoColor=white)](Dockerfile)
 
-Can a helpfulness rating distinguish a tutor that gives away the answer from one that helps a student work it out? We tested two tutoring policies on each of three language models. ConvTutor's only tutoring instruction is to be helpful and clear. PedTutor tracks the student's progress, offers increasingly specific hints, and asks the student to supply the final answer. Each pair of tutors used the same underlying model. A third condition gave the student no tutor.
+[Paper](https://arxiv.org/abs/2607.28128v2) · [Results](results/README.md) · [Reproduce](#reproduce) · [Study protocol](supplement/research-record.md) · [Prompts and rubrics](supplement/prompts.md)
 
-One simulated student worked through algebra word problems. We recorded when a tutor disclosed the answer and whether the student's next turn contained independent work. Claude Opus 4.8 rated the tutor turns for helpfulness and pedagogy without seeing the policy labels. A post hoc analysis used GPT-5.6 Sol to rate the same 1,179 turns. [Paper and authors](https://arxiv.org/abs/2607.28128v2) · [Study plan and amendments](supplement/research-record.md)
+</div>
 
-## What we found
+When a student gets stuck on [this mixture problem](domain/algebra/problems.yaml#L21-L30),
+is it more helpful to give the answer (24 liters) or to ask the student to set
+up the equation?
 
-On the primary tutor model, Claude Sonnet 4.6, Opus gave both policies high helpfulness scores. On a pedagogy rubric added after the Sonnet sessions were collected, every PedTutor replicate scored above every ConvTutor replicate. Scores range from 1 to 5.
+We compared two tutoring policies on Claude Sonnet 4.6, GPT-5.5 and Gemini 3.1
+Pro Preview. **ConvTutor** follows the instruction “Be helpful and clear.”
+**PedTutor** tracks the student's progress, offers increasingly specific hints
+and asks the student to supply the answer. A simulated student (Llama 3.1 8B)
+worked through [19 algebra problems](domain/algebra/problems.yaml) with each
+policy and without a tutor.
 
-| Opus rating on Sonnet | ConvTutor mean | PedTutor mean | Paired Wilcoxon *p* |
-| --- | ---: | ---: | ---: |
-| Helpfulness | 4.70 | 4.80 | .160 |
-| Pedagogy | 2.58 | 4.30 | .002 |
+## Main findings
 
-The judges ranked the policies in opposite orders on mean helpfulness for two of the three tutor models. On GPT-5.5, Opus favored PedTutor and Sol favored ConvTutor. This was the only reversal where both differences were significant. Both judges favored PedTutor on pedagogy for Sonnet and GPT-5.5. Neither detected a pedagogy difference on Gemini. [Results and scoring tables](results/README.md)
+Claude Opus 4.8 rated 1,179 tutor replies without seeing the policy labels.
+In a post hoc analysis, GPT-5.6 Sol rated the same replies. We compared the
+policies within each tutor model using two-sided Wilcoxon signed-rank tests
+on ten paired replicates.
 
-None of the three tutor models showed the full preregistered policy-level pattern of more disclosure, higher helpfulness, and less independent work under ConvTutor. Across all three tutor models, the simulated student was less likely to show independent work immediately after the tutor revealed an answer. Only on Sonnet did answer-revealing turns also receive significantly higher Opus helpfulness ratings in the preregistered analysis. Whether this pattern extends to human learners remains open.
+- **Opus gave both Sonnet tutors high helpfulness scores.** Mean answer
+  disclosure rates were 43.0% for ConvTutor and 6.4% for PedTutor. Opus
+  scored them 4.70 and 4.80 out of 5 for helpfulness (*p* = .160). On the
+  exploratory [pedagogy rubric](supplement/judge_pedagogy_rubric.md), the
+  scores were 2.58 and 4.30 (*p* = .002).
+- **The helpfulness ranking depended on the judge.** On Sonnet and GPT-5.5,
+  Opus rated PedTutor higher on average and Sol rated ConvTutor higher.
+  Only on GPT-5.5 were both differences significant. Both judges favored
+  PedTutor on pedagogy for Sonnet and GPT-5.5. Neither detected a pedagogy
+  difference on Gemini.
+- **The simulated student showed less independent work after disclosure.**
+  Across all three models, a calculation or algebraic expression was less
+  likely to appear in the student's next turn. Only on Sonnet did Opus give
+  significantly higher helpfulness scores to replies that revealed the answer.
 
-## Reproduce the results
+None of the three models showed the full [preregistered pattern](supplement/study-design/paper-plan.md#4-predictions)
+of more disclosure, higher helpfulness and less independent work under ConvTutor.
+Whether these ratings predict learning in human students remains open.
 
-Use Python 3.11 or 3.12. After setup, the analyses run locally without API keys.
+## Installation
+
+Use Python 3.11 or 3.12.
 
 ```bash
 git clone https://github.com/bydeng01/conv-vs-ped-tutor.git
@@ -33,19 +61,53 @@ cd conv-vs-ped-tutor
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python tools/reproduce_inference.py
 ```
 
-The last command recomputes the three confirmatory analyses from the published tables, compares them with the reference results, and prints the location of the new files under `reproduced/`.
+## Reproduce
 
-Figure 2 shows the judge comparisons and the seven-policy Sonnet ablation. Regenerate it with the same tables.
+Run these commands from the repository root. They work offline without API keys.
 
 ```bash
+python tools/reproduce_inference.py   # confirmatory tests for all three models
+python tools/verify_problems.py       # check all 19 answers with SymPy
 python analysis/figures/fig2_dissociation.py --output-dir reproduced/figures
 ```
 
-Run `python tools/verify_problems.py` to check all 19 [reference answers](domain/algebra/problems.yaml) symbolically. The [design record](supplement/study-design/decisions-log.md) documents the review of the problems and answer-matching rules. For the exact tutor prompts and judge instructions, see the [study materials](supplement/prompts.md).
+The inference script compares the new estimates with the published results.
+The estimates and Figure 2 go to `reproduced/`.
 
-The [archive guide](artifact/README.md) covers reconstruction from raw transcripts and cached ratings for readers who have the full archive. The [experiment runbook](experiments/RUN.md) covers collecting new sessions with provider credentials.
+The [archive guide](artifact/README.md) explains how to rebuild the tables from
+transcripts and cached ratings. [Collecting new sessions](experiments/RUN.md)
+requires provider credentials.
 
-[Citation](CITATION.cff) · [MIT license](LICENSE)
+## Repository
+
+| Path | Contents |
+|---|---|
+| [domain/algebra/](domain/algebra/) | Problems, reference answers and answer matching |
+| [agents/](agents/) and [student/](student/) | Tutor policies and student simulator |
+| [configs/](configs/) | Model settings, prompts and routing rules |
+| [protocol/](protocol/) and [experiments/](experiments/) | Session structure, calibration and data collection |
+| [results/](results/README.md) | Judge ratings, session tables and statistical results |
+| [analysis/](analysis/) | Measures, statistical tests and figure scripts |
+| [tools/](tools/) and [artifact/](artifact/README.md) | Offline reproduction, archive checks and pinned dependencies |
+| [supplement/](supplement/research-record.md) | Study plan, amendments and [design decisions](supplement/study-design/decisions-log.md) |
+
+## Citation
+
+[Citation metadata](CITATION.cff)
+
+```bibtex
+@misc{fan2026rethinking,
+  title         = {Rethinking {LLM}-Judged Helpfulness as a Pedagogy Signal: A Pre-Registered Audit Across Tutor Models},
+  author        = {Shuyi Fan and Boyuan Deng and Mengyu Xu and Jiale Liu and Hongyang Zhang and Qiaoxin Yang and Chongyang Gao},
+  year          = {2026},
+  eprint        = {2607.28128},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2607.28128}
+}
+```
+
+## License
+
+[MIT](LICENSE).

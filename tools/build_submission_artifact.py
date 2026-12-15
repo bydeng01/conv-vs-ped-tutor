@@ -76,7 +76,7 @@ def acceptable(path: Path) -> bool:
     return (
         path.is_file()
         and not path.is_symlink()
-        # Ship figure generators; omit rendered assets and superseded designs.
+        # Include only the current figure generators.
         and not (relative.parts[:2] == ("analysis", "figures")
                  and (path.suffix != ".py" or ".prev-" in path.name))
         and not (set(relative.parts) & EXCLUDED_PARTS)
@@ -100,13 +100,7 @@ def _transient(path: Path, root: Path) -> bool:
 
 
 def _backends_in(obj) -> list[str]:
-    """Every value recorded under a "backend" key, at any depth.
-
-    Read generically rather than at fixed paths because the runner stamps the backend into many
-    shapes -- `stamp.backend` in a cache, top-level in a detail file, `cache_stamps.<rubric>.
-    backend` in run_state.json, `resolved.backend` in preflight.json, per record in a wire log.
-    Every "backend" key the runner writes denotes the JUDGE backend, so a generic scan cannot
-    pick up an unrelated field."""
+    """Collect judge backends from nested metadata."""
     found = []
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -121,11 +115,10 @@ def _backends_in(obj) -> list[str]:
 
 
 def _file_backends(path: Path) -> list[str] | None:
-    """Read recorded backends, returning None for unreadable provenance.
+    """Read recorded backends, returning None for unreadable files or unmarked wire logs.
 
-    Wire records without a backend are also unknown: a live preflight can stop
-    before updating sibling provenance files. Unknown records cannot establish
-    that a directory contains only mock output."""
+    A live preflight can write requests before it records the backend.
+    """
     try:
         if path.suffix == ".jsonl":
             found = []
@@ -152,9 +145,7 @@ def _file_backends(path: Path) -> list[str] | None:
 
 
 def _output_dir_of(path: Path, jr: Path) -> Path:
-    """The scoring/preflight output directory a file belongs to -- its nearest ancestor that is
-    not one of the runner's per-directory subfolders. One attempt writes one such directory, so
-    the backend is a property of the directory, not of each file in it."""
+    """Group cache and wire records with the scoring or preflight run that wrote them."""
     d = path.parent
     while d != jr and d.name in ("cache", "wire"):
         d = d.parent
@@ -162,16 +153,12 @@ def _output_dir_of(path: Path, jr: Path) -> Path:
 
 
 def live_gpt_artifacts(jr: Path) -> list[Path]:
-    """Find output files that require the wire/score manifest.
+    """Find scoring outputs that require a manifest.
 
-    Classify each scoring or preflight directory from its recorded backends.
-    Only a directory with exclusively explicit mock provenance is exempt.
-    Live scores, cache reconstructions, missing markers, and unreadable records
-    require a manifest. Plans and input/protection manifests can predate scoring.
-    Temporary files and excluded filesystem metadata do not enter the payload."""
+    Exempt a run only if its recorded backends establish that it used mock data alone.
+    """
     if not jr.is_dir():
         return []
-    # Only files eligible for packaging count as scoring evidence.
     files = [p for p in jr.rglob("*")
              if p.is_file() and not p.is_symlink() and not _transient(p, jr)
              and p.name not in EXCLUDED_NAMES
@@ -210,9 +197,7 @@ def verify_wire_manifest(manifest: Path, jr_payload: list[Path]) -> list[str]:
             digest, relative = line.split(None, 1)
             relative = relative.strip()
             if relative in entries:
-                # A dict would silently keep the LAST line, while the documented consumer
-                # check (`shasum -a 256 -c`) fails the same manifest -- the two verdicts on
-                # one file must never diverge.
+                # Detect duplicates before a later digest overwrites the first.
                 problems.append(f"duplicate manifest entry for {relative}")
             entries[relative] = digest
     except Exception as exc:  # noqa: BLE001 - an unreadable manifest licenses nothing
@@ -220,8 +205,7 @@ def verify_wire_manifest(manifest: Path, jr_payload: list[Path]) -> list[str]:
     payload_rel = {p.relative_to(REPO_ROOT).as_posix() for p in jr_payload}
     for relative, digest in sorted(entries.items()):
         parts = Path(relative).parts
-        # Scope before hashing: an entry the archive will never contain must not license
-        # packaging. ".." segments would also defeat the prefix rule below.
+        # A parent reference can lead outside the results directory.
         if ".." in parts:
             problems.append(f"manifest entry {relative} contains a '..' path segment")
             continue
@@ -362,7 +346,7 @@ def build(output: Path) -> None:
     n_raw_dirs = 30 * len(RAW_FAMILIES)
     try:
         shown = output.relative_to(REPO_ROOT)
-    except ValueError:                    # an out-of-repo --output is explicitly supported
+    except ValueError:  # The output path can be outside the repository.
         shown = output
     print(f"wrote {shown} ({output.stat().st_size} bytes)")
     print(f"payload files {len(payload) + 1}; raw run directories {n_raw_dirs}; "

@@ -1970,7 +1970,7 @@ def test_judge_record_classification(tmp_path):
         return b
 
     def tree(build):
-        """Build a fixture in a throwaway dir -- never in the packaged results tree."""
+        """Create an isolated directory for each scoring scenario."""
         d = Path(tempfile.mkdtemp(dir=tmp_path)) / "jr"
         d.mkdir()
         build(d)
