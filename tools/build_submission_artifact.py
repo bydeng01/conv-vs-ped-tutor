@@ -51,8 +51,7 @@ RESULT_DIRS = (
 # All three transcript families are needed to reconstruct second-judge prompts
 # (30 run directories each).
 RAW_FAMILIES = {"sonnet": "conf-s0-*", "gpt": "conf-gpt-s0-*", "gemini": "conf-gemini-s0-*"}
-# Local working files live in .local-archive/ and private/ directories at any depth.
-EXCLUDED_PARTS = {"__pycache__", ".pytest_cache", ".local-archive", "private"}
+EXCLUDED_PARTS = {"__pycache__", ".pytest_cache"}
 EXCLUDED_NAMES = {".DS_Store"}
 
 
