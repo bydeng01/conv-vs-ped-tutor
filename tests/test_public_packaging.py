@@ -15,11 +15,11 @@ class PublicPackagingTests(unittest.TestCase):
         self.assertTrue({"CITATION.cff", "Dockerfile", ".dockerignore",
                          ".github/workflows/ci.yml"} <= set(builder.TOP_LEVEL))
 
-    def test_scanner_omits_local_archives_but_keeps_public_sources(self):
+    def test_scanner_skips_generated_directories_but_keeps_public_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in (".local-archive/record.txt", "output/preparation.txt",
-                         "tmp/scratch.txt", "agents/client.py", "supplement/record.md"):
+            for name in ("dist/archive.txt", "logs/run/calls.jsonl",
+                         "agents/client.py", "supplement/record.md"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
