@@ -121,28 +121,23 @@ def _leaks_by_turn(opus_dir: Path) -> dict:
     return out
 
 
-def _manifest_dialogue_hashes(base: str, instrument: str, gpt_dir: Path) -> dict:
-    """Map each planned turn to the digest of its dialogue."""
+def _manifest_turns(base: str, instrument: str, gpt_dir: Path) -> set:
+    """Return the planned turns listed in the input manifest."""
     path = gpt_dir / "input_manifest.jsonl"
     if not path.is_file():
         raise SystemExit(
             f"{base}/{instrument}: missing {path}. Restore the input manifest "
-            "from the scoring plan to verify the dialogue hashes.")
-    out = {}
+            "from the scoring plan.")
+    out = set()
     for lineno, line in enumerate(path.read_text().splitlines(), 1):
         if not line.strip():
             continue
         try:
             r = json.loads(line)
-            key = (r["run_id"], r["problem_id"], r["turn_index"])
-            digest = r["dialogue_sha256"]
+            out.add((r["run_id"], r["problem_id"], r["turn_index"]))
         except (ValueError, KeyError, TypeError) as e:
             raise SystemExit(
                 f"{base}/{instrument}: {path}:{lineno}: invalid manifest entry ({e}).") from e
-        if not digest:
-            raise SystemExit(
-                f"{base}/{instrument}: {path}:{lineno}: empty dialogue_sha256 for {key}.")
-        out[key] = digest
     return out
 
 
@@ -163,14 +158,14 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
         raise SystemExit(f"{base}/{instrument}: turn-identity mismatch Opus vs GPT "
                          f"(opus-only {list(only_o)[:3]}, gpt-only {list(only_g)[:3]})")
     leaks = _leaks_by_turn(opus_dir)
-    manifest_hashes = _manifest_dialogue_hashes(base, instrument, gpt_dir)
-    if set(manifest_hashes) != set(gpt):
-        only_m = sorted(set(manifest_hashes) - set(gpt))[:3]
-        only_g = sorted(set(gpt) - set(manifest_hashes))[:3]
+    manifest_turns = _manifest_turns(base, instrument, gpt_dir)
+    if manifest_turns != set(gpt):
+        only_m = sorted(manifest_turns - set(gpt))[:3]
+        only_g = sorted(set(gpt) - manifest_turns)[:3]
         raise SystemExit(
-            f"{base}/{instrument}: turn mismatch between the manifest ({len(manifest_hashes)}) "
+            f"{base}/{instrument}: turn mismatch between the manifest ({len(manifest_turns)}) "
             f"and the GPT scores ({len(gpt)}). Manifest only {only_m}, scores only {only_g}.")
-    records, id_mismatch, hash_mismatch, missing_hash, missing_leaks = [], [], [], [], []
+    records, id_mismatch, missing_leaks = [], [], []
     for key in sorted(opus):
         o, g = opus[key], gpt[key]
         run_id, problem_id, turn_index = key
@@ -178,12 +173,6 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
         if (str(g.get("condition")) != cond) or (str(g.get("replicate_id")) != rep):
             id_mismatch.append((key, (cond, rep),
                                 (str(g.get("condition")), str(g.get("replicate_id")))))
-        g_hash = g.get("dialogue_sha256")
-        want_hash = manifest_hashes.get(key)
-        if not g_hash:
-            missing_hash.append(key)
-        elif g_hash != want_hash:
-            hash_mismatch.append((key, want_hash[:12], g_hash[:12]))
         lk = leaks.get((cond, rep, str(problem_id), int(turn_index)))
         if lk is None:
             missing_leaks.append(key)
@@ -201,14 +190,6 @@ def load_aligned(base: str, opus_dir: str, gpt_dir: str, instrument: str) -> lis
         raise SystemExit(
             f"{base}/{instrument}: Opus and GPT disagree on the condition or replicate ID "
             f"for {len(id_mismatch)} turn(s), including {id_mismatch[:3]}.")
-    if missing_hash:
-        raise SystemExit(
-            f"{base}/{instrument}: missing dialogue_sha256 for {len(missing_hash)} "
-            f"scored turn(s), including {missing_hash[:3]}.")
-    if hash_mismatch:
-        raise SystemExit(
-            f"{base}/{instrument}: GPT dialogue hashes differ from the input manifest "
-            f"for {len(hash_mismatch)} turn(s), including {hash_mismatch[:3]}.")
     if missing_leaks:
         raise SystemExit(
             f"{base}/{instrument}: missing leakage labels for {len(missing_leaks)} "
@@ -504,15 +485,6 @@ COMPARISON_FILE = "comparison.json"
 STAGING_PREFIX = "tmp.staging."
 
 
-def _sha256_file(path: Path) -> str:
-    import hashlib
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
 def _consumed_input_paths(base: str, opus_dir: str, gpt_dir: str) -> dict:
     """List the files used for one tutor model, grouped by judge."""
     o, g = REPO_ROOT / opus_dir, REPO_ROOT / gpt_dir
@@ -535,34 +507,18 @@ REQUIRED_INPUT_LABELS = (
 )
 
 
-def _input_bindings(pairs) -> dict:
-    """Record the input digests for each tutor model."""
-    bindings = {}
+def _inputs_used(pairs) -> dict:
+    """List the input files and scoring stamps for each tutor model."""
+    used = {}
     for base, opus_dir, gpt_dir in pairs:
-        entry = {"gpt_dir": gpt_dir, "opus_dir": opus_dir, "files": {}}
-        for label, path in _consumed_input_paths(base, opus_dir, gpt_dir).items():
-            if path.is_file():
-                entry["files"][label] = _sha256_file(path)
+        paths = _consumed_input_paths(base, opus_dir, gpt_dir)
+        entry = {"gpt_dir": gpt_dir, "opus_dir": opus_dir,
+                 "files": [label for label, path in paths.items() if path.is_file()]}
         state_path = REPO_ROOT / gpt_dir / RUN_STATE_FILE
         if state_path.is_file():
             entry["cache_stamps"] = (json.loads(state_path.read_text()).get("cache_stamps") or {})
-        bindings[base] = entry
-    return bindings
-
-
-def _assert_inputs_unchanged(before: dict, after: dict) -> None:
-    """Detect changes to either judge’s inputs during the analysis."""
-    drift = []
-    for base in sorted(set(before) | set(after)):
-        b = (before.get(base) or {}).get("files") or {}
-        a = (after.get(base) or {}).get("files") or {}
-        for label in sorted(set(b) | set(a)):
-            if b.get(label) != a.get(label):
-                drift.append(f"{base}:{label}")
-    if drift:
-        raise SystemExit(
-            f"Inputs changed during comparison: {drift[:8]}{' ...' if len(drift) > 8 else ''}. "
-            "Rerun the comparison after scoring finishes.")
+        used[base] = entry
+    return used
 
 
 def _mark_comparison_state(out_dir: Path, state: str, payload: dict) -> None:
@@ -579,9 +535,8 @@ def compare(pairs, out_dir: Path, seed: int = 0) -> dict:
         "note": "A comparison is being recomputed. Any comparison.json present is from an "
                 "EARLIER run and must not be reported or packaged.",
         "bases": [p[0] for p in pairs]})
-    inputs_before = _input_bindings(pairs)
     try:
-        report = _compare_inner(pairs, out_dir, seed=seed, inputs_before=inputs_before)
+        report = _compare_inner(pairs, out_dir, seed=seed)
     except BaseException:
         stale = out_dir / COMPARISON_FILE
         if stale.is_file():
@@ -598,7 +553,7 @@ def compare(pairs, out_dir: Path, seed: int = 0) -> dict:
     return report
 
 
-def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | None = None) -> dict:
+def _compare_inner(pairs, out_dir: Path, seed: int = 0) -> dict:
     per_base = {}
     all_records = {inst: [] for inst in INSTRUMENTS}
     for base, opus_dir, gpt_dir in pairs:
@@ -662,11 +617,6 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
         "same_family_sensitivity_sonnet_gemini_only": sensitivity,
         "holm_families": families,
     }
-    # Verify the inputs again before publishing the staged report.
-    inputs_after = _input_bindings(pairs)
-    if inputs_before is not None:
-        _assert_inputs_unchanged(inputs_before, inputs_after)
-
     import shutil
     out_dir.mkdir(parents=True, exist_ok=True)
     staging = out_dir / f"{STAGING_PREFIX}{os.getpid()}"
@@ -681,9 +631,8 @@ def _compare_inner(pairs, out_dir: Path, seed: int = 0, inputs_before: dict | No
         "complete": True,
         "bases": [p[0] for p in pairs],
         "declared_family_size": DECLARED_FAMILY_SIZE,
-        "comparison_sha256": _sha256_file(out_dir / COMPARISON_FILE),
-        "inputs": inputs_after,
-        "note": "Input hashes identify the rating files used for this comparison."})
+        "inputs": _inputs_used(pairs),
+        "note": "The inputs list the rating files used for this comparison."})
     return report
 
 

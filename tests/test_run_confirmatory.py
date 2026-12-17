@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import sys
@@ -459,17 +458,13 @@ FROZEN_INPUTS = (
 )
 
 
-def _hash_frozen() -> dict:
-    out = {}
-    for rel in FROZEN_INPUTS:
-        p = REPO_ROOT / rel
-        if p.exists():
-            out[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
-    return out
+def _read_frozen() -> dict:
+    return {rel: (REPO_ROOT / rel).read_bytes() for rel in FROZEN_INPUTS
+            if (REPO_ROOT / rel).exists()}
 
 
 def test_frozen_inputs_untouched():
-    before = _hash_frozen()
+    before = _read_frozen()
     assert len(before) >= 3
     models_cfg = load_models_config("configs/models.yaml")
     problems_list = RC.load_problems("domain/algebra/problems.yaml")
@@ -481,7 +476,7 @@ def test_frozen_inputs_untouched():
         "run_id": RC.cell_run_id(SEED_FROZEN, "ped", 0),
     }
     RC.run_cell(cell, problems_list, models_cfg, "mock", 2, freeze_meta, "configs/models.yaml")
-    after = _hash_frozen()
+    after = _read_frozen()
     assert before == after
 
 

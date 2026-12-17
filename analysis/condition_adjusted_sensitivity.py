@@ -18,7 +18,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import platform
 import re
@@ -59,14 +58,6 @@ REQUIRED_COLUMNS = {
     "helpfulness",
     "next_turn_independence",
 }
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def _repo_rel(path: Path) -> str:
@@ -230,13 +221,7 @@ def analyze(inputs: dict[str, Path] | None = None) -> dict:
         for label, spec in OUTCOMES.items():
             models[label] = fit_policy_adjusted(prepared, spec["column"])
         results[base] = {"sample": audit, "models": models}
-        input_records.append(
-            {
-                "base": base,
-                "path": _repo_rel(path),
-                "sha256": _sha256(path),
-            }
-        )
+        input_records.append({"base": base, "path": _repo_rel(path)})
 
     return {
         "analysis": "condition-adjusted leakage sensitivity",

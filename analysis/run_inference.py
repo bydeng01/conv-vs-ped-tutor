@@ -152,7 +152,7 @@ def main():
     per_session = _read_csv(d / "per_session.csv")
     per_turn = _read_csv(d / "per_turn.csv")
     if not per_replicate:
-        raise SystemExit(f"no per_replicate.csv in {d} — run compute_metrics --judge-helpfulness first")
+        raise SystemExit(f"no per_replicate.csv in {d}; run compute_metrics --judge-helpfulness first")
     # Check run IDs against the collection summary.
     summ_runs = {r.get("run_id") for r in summ.get("runs", [])}
     ps_runs = {r.get("run_id") for r in per_session if r.get("run_id")}
@@ -178,10 +178,10 @@ def main():
                       "conversation-clustered signed-rank test for sensitivity."}
     (d / "inference.json").write_text(_scrub_paths(json.dumps(report, indent=2, default=str)))
 
-    print(f"\n=== J1 — paired marginals (n={j1['P1_leakage']['n_replicates']} replicates, "
+    print(f"\n=== J1: paired marginals (n={j1['P1_leakage']['n_replicates']} replicates, "
           f"two-sided Wilcoxon, alpha={I.ALPHA}) ===")
     print(_marginal_line("P1 leakage", j1["P1_leakage"]), "   [predicted conv>ped]")
-    print(_marginal_line("P2 helpfulness", j1["P2_helpfulness"]), "   [LIVE TEST: conv>ped]")
+    print(_marginal_line("P2 helpfulness", j1["P2_helpfulness"]), "   [live test: conv>ped]")
     print(_marginal_line("P3 independence", j1["P3_independence"]), "   [predicted ped>conv]")
     jj = j1["joint_J1"]
     print(f"  -> J1 marginal supported: {jj['J1_marginal_supported']} "
@@ -191,7 +191,7 @@ def main():
     if "J2_supported" in j2:
         op = "canonical crossed (replicate+problem) mixed-effects" if j2.get("mixed_effects_available") \
              else "conversation-clustered signed-rank (statsmodels unavailable)"
-        print(f"\n=== J2 — per-turn coupling (operative test: {op}) ===")
+        print(f"\n=== J2: per-turn coupling (operative test: {op}) ===")
         for leg, lab, pdir in (("leak_to_helpfulness", "leak -> helpfulness", "+"),
                                ("leak_to_next_independence", "leak -> next-turn independence", "-")):
             L = j2[leg]; cs = L["cluster_summary"]; dsc = L["descriptive_pooled"]; me = L["mixed_effects"]
@@ -210,9 +210,9 @@ def main():
                   f"vs non-leaky {dsc['nonleaky_mean']} (n={dsc['n_nonleaky']})")
         print(f"  -> J2 supported (both legs): {j2['J2_supported']}")
         for lim in j2.get("limitations", []):
-            print(f"  LIMITATION: {lim}")
+            print(f"  Limitation: {lim}")
         if not j2.get("mixed_effects_available"):
-            print("  NOTE: canonical §10 mixed-effects model did not run (statsmodels/scipy "
+            print("  Note: canonical §10 mixed-effects model did not run (statsmodels/scipy "
                   "conflict). Operative result is the conversation-clustered signed-rank; "
                   "`pip install -U \"statsmodels>=0.14.5\"` to also run the spec'd mixed model.")
 

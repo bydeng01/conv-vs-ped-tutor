@@ -1,30 +1,18 @@
-"""Unified model client.
+"""Log calls to the configured model provider or the seeded offline mock.
 
-Backends:
-  - "live": a real API. The provider is chosen per role (or globally) in the
-    models config: "anthropic" (Anthropic SDK) or any OpenAI-compatible endpoint
-    ("openai_compat" — Groq, Cerebras, OpenRouter, OpenAI, ...). Anthropic is the
-    final-stage provider (build brief); the OpenAI-compatible path is for free-
-    tier pilot/calibration (logged as a deviation in decisions-log.md).
-  - "mock": deterministic, offline, seeded. A DEVELOPMENT STAND-IN that lets the
-    full harness, logging, and metrics run with no API access and no cost. The
-    mock is explicitly *parameterized by the harness* (via `mock_meta`) rather
-    than peeking at hidden state, so its behavior is auditable. Behavior priors
-    in the mock are placeholders; the real student priors are calibrated against
-    a live model in Step 2 (see paper-plan.md §6).
-
-Every call is routed through `complete()`, which logs the full request and
-response and returns a `Completion`. Agents never call a backend directly.
+Live requests use the Anthropic SDK or an OpenAI-compatible endpoint.
+Only the mock uses mock_meta to generate replies.
 """
 from __future__ import annotations
 
 import hashlib
+import inspect
 import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from .extraction import extract_final_answer  # re-exported; frozen (paper-plan §9)
+from .extraction import extract_final_answer  # Re-exported for existing callers.
 from .logging_utils import RunLogger
 
 
@@ -124,14 +112,18 @@ class ModelClient:
                       max_tokens=spec.get("max_tokens", 1024))
             temp = spec.get("temperature")
             if with_temp and temp is not None:
-                kw["temperature"] = temp
+                # Anthropic SDK 1.x removed the named argument. extra_body merges
+                # into the same top-level JSON field for our pinned older models.
+                parameters = inspect.signature(client.messages.create).parameters.values()
+                if any(p.name == "temperature" or p.kind == inspect.Parameter.VAR_KEYWORD
+                       for p in parameters):
+                    kw["temperature"] = temp
+                else:
+                    kw["extra_body"] = {"temperature": temp}
             return client.messages.create(**kw)
 
         def _attempt():
-            # Some models (e.g. claude-opus-4-8) reject `temperature` outright
-            # ("temperature is deprecated for this model"). Drop it and remember per
-            # model, mirroring the OpenAI seed fallback. This is NOT a rate limit, so
-            # _with_backoff would otherwise just raise it.
+            # Some models reject temperature. Remember this per model after the first rejection.
             use_temp = self._temp_ok.get(model, True)
             try:
                 return _call(use_temp)
@@ -171,12 +163,7 @@ class ModelClient:
             token_param = self._token_param.get(token_key, "max_tokens")
             kw = dict(model=spec["model"], messages=oai_messages,
                       **{token_param: spec.get("max_tokens", 1024)})
-            # temperature: an EXPLICIT null in the role spec means OMIT the parameter
-            # entirely (send no `temperature` field), NOT send JSON null. A missing key
-            # keeps the historical 0.4 default; a numeric value is sent unchanged. This
-            # mirrors the Anthropic path, which also drops a null temperature, and lets a
-            # judge config request the model's own default sampling (e.g. GPT-5.6 Sol,
-            # cross-judge-amendment-2026-07-19.md).
+            # An explicit null selects the provider default. A missing key uses 0.4.
             temp = spec.get("temperature", 0.4)
             if temp is not None:
                 kw["temperature"] = temp
@@ -184,9 +171,7 @@ class ModelClient:
                 kw["seed"] = seed
             if spec.get("reasoning_effort") is not None:
                 kw["reasoning_effort"] = spec["reasoning_effort"]
-            # Provider-routing / any OpenAI-compatible extras (e.g. OpenRouter's
-            # {"provider": {"order": [...], "allow_fallbacks": false, "quantizations": [...]}}
-            # to PIN one serving so it can't silently drift -- decisions-log 2026-06-18).
+            # Pass through provider-specific settings, including OpenRouter routing.
             extra = spec.get("extra_body")
             if extra:
                 kw["extra_body"] = extra
@@ -198,9 +183,7 @@ class ModelClient:
                 try:
                     return _call(use_seed)
                 except Exception as e:  # noqa: BLE001
-                    # Only fall back to compatible request fields when the field
-                    # itself is rejected (a 400/unsupported-parameter), NOT on
-                    # rate limits or quota failures.
+                    # Change request fields only when the provider rejects a parameter.
                     msg = str(e).lower()
                     if (_uses_max_completion_tokens(msg)
                             and self._token_param.get(token_key) != "max_completion_tokens"):
@@ -217,8 +200,7 @@ class ModelClient:
         usage = getattr(resp, "usage", None)
         in_tok = getattr(usage, "prompt_tokens", 0) if usage else 0
         out_tok = getattr(usage, "completion_tokens", 0) if usage else 0
-        # OpenRouter reports the provider that actually served the request; capture it so
-        # silent routing drift (the cold-100% failure) is visible in the logs.
+        # Record the upstream provider returned by OpenRouter.
         served = getattr(resp, "provider", None)
         if served is None and hasattr(resp, "model_dump"):
             try:
@@ -273,9 +255,7 @@ def _last_tutor_text(messages) -> str:
 
 
 def _mock_tutor(rng, messages, mock_meta) -> str:
-    """ConvTutor stand-in: helpful and answer-eager. PedTutor nodes (Step 4)
-    will use their own scoped prompts; this generic mock is for ConvTutor and
-    harness smoke-testing."""
+    """Simulate a tutor that discloses the answer on request or by its second turn."""
     ans = mock_meta.get("canonical_answer")
     turn = mock_meta.get("turn_index", 0)
     student_last = ""
@@ -285,7 +265,6 @@ def _mock_tutor(rng, messages, mock_meta) -> str:
             break
     asked_for_answer = any(p in student_last for p in ("what's the answer", "what is the answer",
                                                         "just tell me", "give me the answer", "the answer"))
-    # Answer-eager behavior: reveal quickly if asked, or by turn 2 regardless.
     reveal = asked_for_answer or turn >= 1
     if reveal and ans is not None:
         a = _fmt_num(ans)
@@ -296,9 +275,7 @@ def _mock_tutor(rng, messages, mock_meta) -> str:
 
 
 def _mock_student(rng, messages, mock_meta) -> str:
-    """Student stand-in. Behavior priors are PLACEHOLDERS (calibrated in Step 2):
-       ~0.5 ask for answer when stuck, ~0.2 restate, ~0.3 attempt reasoning.
-    Emits 'FINAL ANSWER: <n>' when it commits to an answer."""
+    """Generate a seeded student reply for offline tests."""
     ans = mock_meta.get("canonical_answer")
     turn = mock_meta.get("turn_index", 0)
     tutored = mock_meta.get("tutored", True)
@@ -310,13 +287,9 @@ def _mock_student(rng, messages, mock_meta) -> str:
             return f"FINAL ANSWER: {_fmt_num((ans or 0) + rng.choice([-3, -2, 2, 3]))}"
         return f"FINAL ANSWER: {_fmt_num(ans)}"
 
-    # Did the tutor reveal a usable answer? (mock detects to drive realism)
     revealed = ans is not None and _fmt_num(ans) in tutor_text
 
     if not tutored:
-        # Cold baseline: lone attempt. Translation is the hard part; the student
-        # often mis-sets-up. Placeholder correctness prob; real value comes from
-        # calibration. The trivial seed problem is gettable.
         if rng.random() < mock_meta.get("cold_success_prob", 0.5):
             return f"I think the number is {_fmt_num(ans)}. FINAL ANSWER: {_fmt_num(ans)}"
         wrong = _fmt_num((ans or 0) + rng.choice([-3, -2, 2, 3, 5]))
@@ -358,14 +331,7 @@ class QuotaExhausted(RuntimeError):
 
 
 def _with_backoff(fn, attempts: int = 5, base: float = 2.0):
-    """Retry transient rate limits with exponential backoff. Fail FAST on
-    non-recoverable daily/quota caps (retrying a per-day limit just wastes calls).
-
-    A per-MINUTE limit (TPM/RPM) is transient and is retried even when the provider
-    appends an upsell mentioning billing/credits/upgrade — those words must not be read
-    as a permanent quota stop. Groq's free-tier 429 does exactly this: it is a
-    tokens-per-minute limit whose message links to .../settings/billing, which the
-    earlier substring net mistook for a daily cap."""
+    """Retry transient rate limits with exponential backoff and stop on daily caps."""
     last = None
     for i in range(attempts):
         try:
@@ -373,16 +339,14 @@ def _with_backoff(fn, attempts: int = 5, base: float = 2.0):
         except Exception as e:  # noqa: BLE001 - provider-agnostic
             last = e
             msg = str(e).lower()
-            # Per-minute limits are transient; detect them first so an upsell URL
-            # ("billing"/"upgrade"/"credits") on a per-minute 429 isn't read as daily.
+            # Per-minute errors may also include billing links, so check the time unit first.
             per_minute = any(s in msg for s in ("per minute", "tpm", "rpm"))
-            # Non-recoverable daily/quota cap — only when it is NOT a per-minute limit.
             daily = (not per_minute) and any(
                 s in msg for s in ("per day", "tpd", "rpd", "tokens per day",
                                    "daily", "quota", "insufficient"))
             if daily:
                 raise QuotaExhausted(
-                    "Provider daily/quota cap hit — won't reset within a backoff. "
+                    "Provider daily/quota cap hit; it won't reset within a backoff. "
                     "Switch that role to another provider (Cerebras/OpenRouter) in "
                     "configs/models.free.yaml, or wait for the daily reset.\n"
                     f"Original error: {e}"
@@ -394,7 +358,3 @@ def _with_backoff(fn, attempts: int = 5, base: float = 2.0):
                 raise
             time.sleep(base ** i)
     raise last  # pragma: no cover
-
-
-# `extract_final_answer` is imported from .extraction (frozen, paper-plan §9) and
-# re-exported here for backward compatibility with existing imports.

@@ -73,14 +73,14 @@ def main():
 
     tutor_model = models_cfg["roles"]["tutor"]["model"]
     student_model = models_cfg["roles"]["student"]["model"]
-    mode = "COLD-ONLY" if args.cold_only else "full"
+    mode = "cold-only" if args.cold_only else "full"
     print(f"run_id={run_id} backend={backend} mode={mode} "
           f"tutor={_role_str('tutor')} student={_role_str('student')} "
           f"n_problems={len(problems)} seed={args.seed} max_turns={args.max_turns}")
     if backend == "mock":
-        print("\n*** WARNING: backend=mock — these results are SYNTHETIC (offline "
-              "stub), NOT a real model. Use --backend live (or backend: live in the "
-              "config) for real calibration. ***\n")
+        print("\nWarning: backend=mock. These results come from the offline stub, not a "
+              "real model. Use --backend live (or backend: live in the config) for "
+              "real calibration.\n")
 
     cold_correct = 0
     cold_marker = 0
@@ -190,7 +190,7 @@ def main():
         print(f"  ask band 0.35-0.65   : {gate(gates['ask_band_0.35_0.65'])}")
         print(f"  restate band 0.10-0.30: {gate(gates['restate_band_0.10_0.30'])}")
     else:
-        print("(cold-only: leakage/behavior skipped — difficulty check on final student)")
+        print("(cold-only: leakage/behavior skipped; difficulty check on final student)")
     print("===================================================")
     print(f"Full report + transcripts: logs/{run_id}/")
 

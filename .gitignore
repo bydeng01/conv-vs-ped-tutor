@@ -11,16 +11,9 @@ venv/
 # Secrets
 .env
 
-# Local files
-tmp/
-/.local-archive/
-/output/
-/nohup.out
-/reproduced/
-/supplement/**/COORDINATOR.md
-
 # Experiment outputs.
 logs/
+/reproduced/
 results/*
 !results/.gitkeep
 !results/*.final.csv
@@ -43,5 +36,4 @@ results/judge_robustness/**/spend_ledger.json
 analysis/figures/*
 !analysis/figures/.gitkeep
 !analysis/figures/*.py
-analysis/figures/*.prev-*.py
 dist/

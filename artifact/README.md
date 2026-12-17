@@ -4,13 +4,13 @@ The [repository quickstart](../README.md) recomputes the confirmatory analyses f
 
 ## Verify the archive
 
-From the root of a freshly extracted archive, before generating any new files, run
+From the root of an extracted archive, run
 
 ```bash
 python artifact/verify_artifact.py
 ```
 
-The verifier checks each file against the archive manifest, checks the 270 transcript files against the original run manifests, and matches the second judge's results to the recorded score caches and comparison inputs.
+The verifier checks that the required documents and result files are present, that each of the 90 confirmatory runs has its three transcript files, and that the Opus rating caches are included. For the second judge, it checks that each tutor model has a complete set of live scores whose cache settings match the scoring record, and that the comparison report lists inputs that are present. It also scans every file for home paths, email addresses, credentials, and account identifiers.
 
 ## Pinned environment
 
@@ -48,17 +48,13 @@ The comparator checks the order of the rows and columns in the turn, session, an
 
 ## Rebuild the Sol ratings from cache
 
-The July scoring records identify the exact source files, including comments and rubric introductions. The [original files](https://github.com/bydeng01/conv-vs-ped-tutor/tree/57100473f8804bb9186c6985c39e72aed53b5c4f) match those records. To replay this batch, run the following from a Git checkout with that revision available. Set `archive` to the absolute path of the extracted study archive. The temporary copy keeps the published scores intact.
+Set `archive` to the absolute path of the extracted study archive and run the following. The temporary copy keeps the published scores intact.
 
 ```bash
 set -eo pipefail
 archive=/path/to/conv-vs-ped-tutor-artifact
 replay=$(mktemp -d)
 cp -R "$archive"/. "$replay/"
-git archive 57100473f8804bb9186c6985c39e72aed53b5c4f \
-    configs/models{,.gpt,.gemini}.yaml analysis/{compute_metrics,judge,judge_pedagogy,metrics}.py \
-    supplement/judge{,_pedagogy}_rubric.md results/confirmatory{,_gpt,_gemini} results/ablation \
-    | tar -x -C "$replay"
 (
     cd "$replay"
     for base in sonnet gpt gemini; do
@@ -80,4 +76,4 @@ From a study checkout containing the transcripts and score caches, use the pinne
 python tools/build_submission_artifact.py
 ```
 
-The builder writes `dist/conv-vs-ped-tutor-artifact.tar.gz` with a manifest for the verifier. It also includes the descriptive ablation tables and the policy-adjusted sensitivity analysis.
+The builder writes `dist/conv-vs-ped-tutor-artifact.tar.gz`. The archive also includes the descriptive ablation tables and the policy-adjusted sensitivity analysis.

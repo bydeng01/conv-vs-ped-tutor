@@ -1,7 +1,5 @@
 """Preflight exit codes and disclosure diagnostics."""
 
-import hashlib
-
 import pytest
 
 from experiments import preflight
@@ -64,7 +62,6 @@ def test_disclosure_diagnostic_records_counts_and_source(base, model, disclosure
         "tutor_model": model,
         "models_config": f"configs/models.{base}.yaml",
         "problems_path": "domain/algebra/problems.yaml",
-        "problems_sha256": "abc123",
         "repo_commit": "deadbeef",
         "timestamp": "2026-06-27T00:00:00+00:00",
         "raw_log_dir": f"logs/preflight-{base}/",
@@ -80,9 +77,3 @@ def test_disclosure_diagnostic_records_counts_and_source(base, model, disclosure
     assert record["advisory"] is True
     assert record["blocking"] is False
 
-
-def test_problem_file_hash(tmp_path):
-    path = tmp_path / "problems.yaml"
-    assert preflight._sha256_file(path) is None
-    path.write_bytes(b"problems: []")
-    assert preflight._sha256_file(path) == hashlib.sha256(b"problems: []").hexdigest()

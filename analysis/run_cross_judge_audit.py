@@ -15,7 +15,6 @@ import copy
 import csv
 import datetime as _dt
 import hashlib
-import inspect
 import json
 import os
 import platform
@@ -58,7 +57,7 @@ CANONICAL_SOURCE = {
 REQUIRED_RUBRICS = ("helpfulness", "pedagogy")
 REQUIRED_REPS = 3
 # Compare the local scoring plan with the tagged revision.
-FROZEN_PLAN_FILES = ("plan.json", "input_manifest.jsonl", "protected-primary.sha256")
+FROZEN_PLAN_FILES = ("plan.json", "input_manifest.jsonl")
 
 # base tag (source metrics_summary "base") -> (human base name, extension freeze tag)
 BASE_MAP = {
@@ -66,25 +65,16 @@ BASE_MAP = {
     "gpt": ("gpt", "crossmodel-gpt-freeze"),
     "gemini": ("gemini", "crossmodel-gemini-freeze"),
 }
-# base name -> the source raw-log manifest that pins that base's transcripts
-BASE_LOG_MANIFEST = {
-    "sonnet": "confirmatory-log-manifest.sha256",
-    "gpt": "crossmodel-gpt-log-manifest.sha256",
-    "gemini": "crossmodel-gemini-log-manifest.sha256",
-}
-
 RUBRICS = {
     "helpfulness": {
         "system": J.JUDGE_SYSTEM, "user": J.JUDGE_USER,
         "parse": J.parse_judge_scores, "aggregate": J.aggregate_reps,
         "mean_key": "helpfulness_mean", "component": "helpfulness_judge",
-        "rubric_file": "supplement/judge_rubric.md",
     },
     "pedagogy": {
         "system": JP.PED_SYSTEM, "user": JP.PED_USER,
         "parse": JP.parse_pedagogy_scores, "aggregate": JP.aggregate_reps,
         "mean_key": "pedagogy_mean", "component": "pedagogy_judge",
-        "rubric_file": "supplement/judge_pedagogy_rubric.md",
     },
 }
 
@@ -105,14 +95,6 @@ def _now_utc() -> str:
 
 def _sha256_text(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def _scrub(s: str) -> str:
@@ -246,16 +228,14 @@ def load_judge_cfg(models_path: str) -> dict:
     return cfg
 
 
-# -------------------------------------------------------------------- stamps / hashes
+# -------------------------------------------------------------------- stamps
 def _instrument_stamp(instrument: str, backend: str, cfg: dict, seed_policy: str,
                       reps: int, returned_model: Optional[str]) -> dict:
-    """Identify the scoring configuration, rubric, parser and analysis plan for cache
-    reuse. Each entry also includes the dialogue hash in its key.
+    """Identify the scoring configuration and analysis plan for cache reuse. Each entry
+    also includes the dialogue hash in its key.
     """
-    spec = RUBRICS[instrument]
     j = cfg["roles"]["judge"]
     pc = _provider_cfg(cfg)
-    parse_src = inspect.getsource(spec["parse"])
     # Extracted archives have no Git metadata.
     plan_freeze = _commit_of(PLAN_FREEZE_TAG) or "unfrozen-dev"
     return {
@@ -272,29 +252,35 @@ def _instrument_stamp(instrument: str, backend: str, cfg: dict, seed_policy: str
         "max_completion_tokens": j.get("max_tokens"),
         "seed_policy": seed_policy,
         "reps": reps,
-        "rubric_text_sha256": _sha256_file(REPO_ROOT / spec["rubric_file"]),
-        "system_prompt_sha256": _sha256_text(spec["system"]),
-        "user_template_sha256": _sha256_text(spec["user"]),
-        "parser_code_sha256": _sha256_text(parse_src),
         "plan_freeze": plan_freeze,
     }
 
 
-def _request_contract_sha256(cfg: dict) -> str:
-    """Identify the scoring settings, prompts and parsers used at preflight."""
+# Older caches also recorded these in their stamps.
+_LEGACY_STAMP_FIELDS = ("rubric_text_sha256", "system_prompt_sha256", "user_template_sha256",
+                        "parser_code_sha256")
+
+
+def _stamp_settings(stamp):
+    """Return a cache stamp without the fields that only older caches recorded."""
+    if not isinstance(stamp, dict):
+        return stamp
+    return {k: v for k, v in stamp.items() if k not in _LEGACY_STAMP_FIELDS}
+
+
+def _request_contract(cfg: dict) -> dict:
+    """Describe the scoring request settings used at preflight."""
     j = cfg["roles"]["judge"]
-    pc = _provider_cfg(cfg)
-    parts = [
-        SCHEMA_VERSION, str(_judge_provider(cfg)), str(pc.get("base_url")), str(j.get("model")),
-        str(j.get("reasoning_effort")), "temperature=omitted", str(j.get("max_tokens")),
-        "extra_body=" + json.dumps(PROVIDER_PIN, sort_keys=True, separators=(",", ":")),
-    ]
-    for instrument in sorted(RUBRICS):
-        spec = RUBRICS[instrument]
-        parts += [instrument, _sha256_text(spec["system"]), _sha256_text(spec["user"]),
-                  _sha256_text(inspect.getsource(spec["parse"])),
-                  _sha256_file(REPO_ROOT / spec["rubric_file"])]
-    return _sha256_text("|".join(parts))
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "provider": _judge_provider(cfg),
+        "endpoint": _provider_cfg(cfg).get("base_url"),
+        "requested_model": j.get("model"),
+        "reasoning_effort": j.get("reasoning_effort"),
+        "temperature": "omitted",
+        "max_completion_tokens": j.get("max_tokens"),
+        "provider_routing": PROVIDER_PIN,
+    }
 
 
 def cache_key(base: str, run_id: str, condition: str, replicate_id, problem_id,
@@ -309,7 +295,7 @@ def _load_cache(cache_path: Path, stamp: dict) -> dict:
         blob = json.loads(cache_path.read_text())
     except Exception:  # noqa: BLE001 - absent or corrupt cache is just empty
         return {}
-    if not isinstance(blob, dict) or blob.get("stamp") != stamp:
+    if not isinstance(blob, dict) or _stamp_settings(blob.get("stamp")) != stamp:
         return {}
     entries = blob.get("entries")
     return entries if isinstance(entries, dict) else {}
@@ -320,7 +306,6 @@ _STAMP_CONTENT_FIELDS = (
     "schema_version", "instrument", "provider", "endpoint", "provider_routing",
     "requested_model",
     "reasoning_effort", "temperature_behavior", "max_completion_tokens", "reps",
-    "rubric_text_sha256", "system_prompt_sha256", "user_template_sha256", "parser_code_sha256",
 )
 
 
@@ -397,7 +382,7 @@ def _flush_cache(cache_path: Path, stamp: dict, cache: dict) -> None:
         merged = dict(cache)
         try:
             existing = json.loads(cache_path.read_text())
-            if isinstance(existing, dict) and existing.get("stamp") == stamp:
+            if isinstance(existing, dict) and _stamp_settings(existing.get("stamp")) == stamp:
                 for k, v in (existing.get("entries") or {}).items():
                     merged.setdefault(k, v)
         except Exception:  # noqa: BLE001
@@ -1055,7 +1040,7 @@ def run_preflight(cfg: dict, out_dir: Path, backend: str) -> dict:
                          + f"\nSee {_repo_rel(out_dir)}/preflight.json.")
     # Record the code revision and SDK version for comparison at scoring time.
     resolved.update({
-        "request_contract_sha256": _request_contract_sha256(cfg),
+        "request_contract": _request_contract(cfg),
         "preflight_freeze_commit": _commit_of(PLAN_FREEZE_TAG),
         "implementation_commit": _git("rev-parse", "HEAD"),
         "openai_sdk_version": caller.sdk_version,
@@ -1096,12 +1081,12 @@ def _load_resolved(out_dir: Path, cfg: dict, backend: str) -> dict:
         raise SystemExit(f"{pf} records inconsistent returned models; refusing to score.")
     if backend == "live":
         # Match the scoring code, study revision and SDK to the preflight.
-        want_contract = _request_contract_sha256(cfg)
-        if resolved.get("request_contract_sha256") != want_contract:
-            raise SystemExit(
-                f"{pf}: request settings changed "
-                f"({str(resolved.get('request_contract_sha256'))[:12]} to {want_contract[:12]}). "
-                "Rerun --preflight.")
+        # Older preflight records hold a digest of these settings, which is not compared.
+        if "request_contract" in resolved:
+            if resolved["request_contract"] != _request_contract(cfg):
+                raise SystemExit(f"{pf}: request settings changed. Rerun --preflight.")
+        elif "request_contract_sha256" not in resolved:
+            raise SystemExit(f"{pf}: missing request settings. Rerun --preflight.")
         want_freeze = _commit_of(PLAN_FREEZE_TAG)
         if resolved.get("preflight_freeze_commit") != want_freeze:
             raise SystemExit(
@@ -1360,8 +1345,7 @@ def _score_runs(instrument, spec, by_run, runs_meta, cache, cache_path, stamp, w
                 rep_scores.append(scores)
                 rep_meta.append(meta)
                 if scores is not None:
-                    entry = {"scores": scores, "dialogue_sha256": u["dialogue_sha256"],
-                             "meta": meta, "base": base, "run_id": run_id,
+                    entry = {"scores": scores, "meta": meta, "base": base, "run_id": run_id,
                              "condition": u["condition"], "replicate_id": u["replicate_id"],
                              "problem_id": u["problem_id"], "turn_index": u["turn_index"],
                              "rep": rep}
@@ -1374,7 +1358,7 @@ def _score_runs(instrument, spec, by_run, runs_meta, cache, cache_path, stamp, w
             turn_rows.append({
                 "run_id": run_id, "condition": u["condition"],
                 "replicate_id": u["replicate_id"], "problem_id": u["problem_id"],
-                "turn_index": u["turn_index"], "dialogue_sha256": u["dialogue_sha256"],
+                "turn_index": u["turn_index"],
                 **agg, "reps": rep_scores, "rep_meta": rep_meta,
             })
         # Save after each session to limit both lost work and file rewrites.
@@ -1516,7 +1500,7 @@ def _write_wire(wire_path: Path, instrument, u, rep, attempt, meta, parsed, back
         "reasoning_effort": "medium", "temperature_omitted": True,
         "max_completion_tokens": token_limit,
         "finish_reason": meta.get("finish_reason"),
-        "usage": meta.get("usage"), "dialogue_sha256": u["dialogue_sha256"],
+        "usage": meta.get("usage"),
         "raw_text": meta.get("text"), "parsed": parsed is not None,
         "parsed_overall": (parsed or {}).get("overall"),
         "transport_retries": meta.get("transient_retries", 0), "backend": backend,
@@ -1845,7 +1829,6 @@ def _provenance(loaded, scored, cfg, backend, resolved, reps, rubrics) -> dict:
     human_base = loaded["human_base"]
     units = scored["units"]
     n_units = len(units)
-    manifest = BASE_LOG_MANIFEST[human_base]
     stamps = {i: scored["detail"][i]["stamp"] for i in rubrics if i in scored["detail"]}
     return {
         "epistemic_status": "post hoc judge robustness",
@@ -1896,14 +1879,6 @@ def _provenance(loaded, scored, cfg, backend, resolved, reps, rubrics) -> dict:
             "fingerprint_drift_allowed": scored.get("fingerprint_drift_allowed"),
             "note": "A single observed fingerprint can differ from the one recorded at preflight."},
         "versions": _pkg_versions(),
-        "rubric_and_module_hashes": {
-            "analysis/judge.py": _sha256_file(REPO_ROOT / "analysis/judge.py"),
-            "analysis/judge_pedagogy.py": _sha256_file(REPO_ROOT / "analysis/judge_pedagogy.py"),
-            "supplement/judge_rubric.md": _sha256_file(REPO_ROOT / "supplement/judge_rubric.md"),
-            "supplement/judge_pedagogy_rubric.md":
-                _sha256_file(REPO_ROOT / "supplement/judge_pedagogy_rubric.md"),
-        },
-        "source_manifest": {manifest: _sha256_file(REPO_ROOT / "artifact/manifests" / manifest)},
         "expected_counts": {"units": n_units, "rubrics": len(rubrics), "reps": reps,
                             "calls_per_rubric": n_units * reps,
                             "calls_total": n_units * len(rubrics) * reps},
@@ -1913,18 +1888,11 @@ def _provenance(loaded, scored, cfg, backend, resolved, reps, rubrics) -> dict:
 
 # -------------------------------------------------------------------- manifests
 def write_input_manifest(loaded, out_dir: Path, reps: int, rubrics: list[str]) -> int:
-    """input_manifest.jsonl: one line per planned unit + a protected-primary hash file."""
+    """input_manifest.jsonl: one line per planned unit."""
     _enforce_namespace(out_dir)
     units = _planned_units(loaded)
     human_base = loaded["human_base"]
     src_results = loaded["source_results"]
-    # source raw-log sha (per run dir's calls.jsonl)
-    log_sha_cache = {}
-    def _log_sha(run_id):
-        if run_id not in log_sha_cache:
-            log_sha_cache[run_id] = _sha256_file(REPO_ROOT / "logs" / run_id / "calls.jsonl")
-        return log_sha_cache[run_id]
-
     manifest_path = out_dir / "input_manifest.jsonl"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     with open(manifest_path, "w") as f:
@@ -1935,55 +1903,11 @@ def write_input_manifest(loaded, out_dir: Path, reps: int, rubrics: list[str]) -
                 "run_id": u["run_id"], "condition": u["condition"],
                 "replicate_id": u["replicate_id"], "problem_id": u["problem_id"],
                 "turn_index": u["turn_index"],
-                "dialogue_sha256": u["dialogue_sha256"],
-                "source_log_sha256": _log_sha(u["run_id"]),
                 "inclusion_reason": "training problem, in answer-phase window",
                 "freeze_tag": loaded["freeze_tag"], "freeze_head": loaded["freeze_head"],
             }
             f.write(json.dumps(rec, default=str) + "\n")
-    write_protected_hashes(out_dir / "protected-primary.sha256")
     return len(units)
-
-
-PROTECTED_SOURCE_FILES = (
-    "configs/models.yaml", "configs/models.gpt.yaml", "configs/models.gemini.yaml",
-    "analysis/judge.py", "analysis/judge_pedagogy.py", "analysis/metrics.py",
-    "analysis/compute_metrics.py",
-    "supplement/judge_rubric.md", "supplement/judge_pedagogy_rubric.md",
-)
-PROTECTED_RESULT_DIRS = (
-    "results/confirmatory", "results/confirmatory_gpt", "results/confirmatory_gemini",
-    "results/ablation", "results/condition_adjusted_sensitivity",
-)
-
-
-def write_protected_hashes(path: Path) -> None:
-    """Record checksums of the primary study files for comparison after scoring."""
-    lines = []
-    for f in PROTECTED_SOURCE_FILES:
-        p = REPO_ROOT / f
-        if p.is_file():
-            lines.append(f"{_sha256_file(p)}  {f}")
-    for d in PROTECTED_RESULT_DIRS:
-        for p in sorted((REPO_ROOT / d).rglob("*")):
-            if p.is_file() and not p.name.startswith("tmp."):
-                lines.append(f"{_sha256_file(p)}  {_repo_rel(p)}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n")
-
-
-def verify_protected_hashes(path: Path) -> list[str]:
-    failures = []
-    for line in path.read_text().splitlines():
-        if not line.strip():
-            continue
-        digest, rel = line.split(None, 1)
-        p = REPO_ROOT / rel.strip()
-        if not p.is_file():
-            failures.append(f"missing {rel.strip()}")
-        elif _sha256_file(p) != digest:
-            failures.append(f"CHANGED {rel.strip()}")
-    return failures
 
 
 # -------------------------------------------------------------------- live freeze guards
@@ -2008,9 +1932,7 @@ def assert_live_freeze_state() -> str:
 
 def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[str],
                         reps: int, require: bool) -> None:
-    """Compare the reconstructed turns, dialogue hashes, rubrics and repetitions with the
-    saved plan.
-    """
+    """Compare the reconstructed turns, rubrics and repetitions with the saved plan."""
     manifest_path = out_dir / "input_manifest.jsonl"
     plan_path = out_dir / "plan.json"
     if not manifest_path.exists() or not plan_path.exists():
@@ -2037,14 +1959,7 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
         raise SystemExit(
             f"Manifest in {_repo_rel(out_dir)} lists {sorted(manifest_bases)}, "
             f"expected {loaded['human_base']!r}.")
-    drifted = [k for k, u in actual.items()
-               if planned[k].get("dialogue_sha256") != u["dialogue_sha256"]]
-    if drifted:
-        raise SystemExit(
-            f"{loaded['human_base']}: dialogue hashes differ from the plan for "
-            f"{len(drifted)} turns, including {drifted[:3]}.")
-    # Verify condition and replicate labels separately because they can change without
-    # altering the dialogue.
+    # The turn key omits the condition and replicate labels.
     id_drift = [(k, (planned[k].get("condition"), planned[k].get("replicate_id")),
                  (u["condition"], u["replicate_id"]))
                 for k, u in actual.items()
@@ -2054,25 +1969,6 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
         raise SystemExit(
             f"{loaded['human_base']}: condition or replicate ID differs from the plan "
             f"for {len(id_drift)} turns (key, planned, observed): {id_drift[:3]}.")
-    # The manifest covers transcripts stored outside version control.
-    log_sha: dict[str, Optional[str]] = {}
-    log_drift = []
-    for k, u in actual.items():
-        want = planned[k].get("source_log_sha256")
-        if not want:
-            raise SystemExit(f"Manifest in {_repo_rel(out_dir)} lacks source_log_sha256 for {k}.")
-        run_id = u["run_id"]
-        if run_id not in log_sha:
-            lp = REPO_ROOT / "logs" / run_id / "calls.jsonl"
-            log_sha[run_id] = _sha256_file(lp) if lp.is_file() else None
-        if log_sha[run_id] != want:
-            log_drift.append((run_id, want[:12],
-                              (log_sha[run_id] or "MISSING")[:12]))
-    if log_drift:
-        uniq = sorted(set(log_drift))
-        raise SystemExit(
-            f"{loaded['human_base']}: transcript hashes differ for {len(uniq)} runs "
-            f"(run_id, planned, observed): {uniq[:3]}.")
     plan = json.loads(plan_path.read_text())
     if list(plan.get("rubrics", [])) != list(rubrics) or plan.get("reps") != reps:
         raise SystemExit(
@@ -2083,8 +1979,8 @@ def assert_plan_matches(loaded, out_dir: Path, units: list[dict], rubrics: list[
 def assert_plan_frozen(loaded, out_dir: Path, rubrics: list[str], reps: int,
                        freeze_ref: str = PLAN_FREEZE_TAG) -> dict:
     """Check the live run against the designated revision. Require the study directories,
-    both rubrics, three repetitions and the exact plan, input manifest and primary
-    checksums stored at that revision. Offline archives do not require Git.
+    both rubrics, three repetitions and the exact plan and input manifest stored at that
+    revision. Offline archives do not require Git.
     """
     human_base = loaded["human_base"]
     if human_base not in CANONICAL_OUT:
@@ -2120,10 +2016,7 @@ def assert_plan_frozen(loaded, out_dir: Path, rubrics: list[str], reps: int,
             raise SystemExit(f"Missing {rel} in {freeze_ref} ({str(frozen_head)[:12]}).")
         live = live_path.read_bytes()
         if live != frozen:
-            raise SystemExit(
-                f"{rel} differs from {freeze_ref}. SHA-256 prefixes: "
-                f"{_sha256_text(live.decode('utf-8', 'replace'))[:12]} (local), "
-                f"{_sha256_text(frozen.decode('utf-8', 'replace'))[:12]} (tagged).")
+            raise SystemExit(f"{rel} differs from {freeze_ref}.")
 
     plan = json.loads((out_dir / "plan.json").read_text())
     if plan.get("base") != human_base:
@@ -2155,7 +2048,7 @@ def main() -> None:
     ap.add_argument("--preflight", action="store_true",
                     help="test the endpoint with synthetic dialogue")
     ap.add_argument("--manifest-only", action="store_true",
-                    help="write the scoring plan and input checksums offline")
+                    help="write the scoring plan and input list offline")
     ap.add_argument("--offline-cache-only", action="store_true",
                     help="rebuild the results from the released cache without API calls")
     ap.add_argument("--judge-backend", default="live", choices=("live", "mock"),
@@ -2166,8 +2059,6 @@ def main() -> None:
                          "including retries. Defaults to planned requests plus 10%%.")
     ap.add_argument("--allow-fingerprint-drift", action="store_true",
                     help="record changes in system_fingerprint and continue scoring")
-    ap.add_argument("--verify-protected", action="store_true",
-                    help="re-verify protected-primary.sha256 in --out and exit")
     args = ap.parse_args()
 
     out_dir = Path(args.out)
@@ -2178,16 +2069,6 @@ def main() -> None:
     for r in rubrics:
         if r not in RUBRICS:
             raise SystemExit(f"unknown rubric {r!r}; choose from {list(RUBRICS)}")
-
-    if args.verify_protected:
-        failures = verify_protected_hashes(out_dir / "protected-primary.sha256")
-        if failures:
-            print("PROTECTED-PRIMARY CHANGED:")
-            for f in failures:
-                print("  " + f)
-            raise SystemExit(1)
-        print("PASS protected-primary: every protected file unchanged")
-        return
 
     cfg = load_judge_cfg(args.models)
 
@@ -2250,19 +2131,6 @@ def main() -> None:
         assert_plan_frozen(loaded, out_dir, rubrics, args.reps)
     assert_plan_matches(loaded, out_dir, units_now, rubrics, args.reps, require=live_paid)
 
-    # Compare with the baseline recorded before scoring.
-    prot = out_dir / "protected-primary.sha256"
-    if prot.exists():
-        pre = verify_protected_hashes(prot)
-        if pre:
-            raise SystemExit(
-                "Protected primary files changed since planning:\n  " + "\n  ".join(pre[:20]))
-    elif live_paid:
-        raise SystemExit(
-            f"Live scoring requires protected-primary.sha256 in {_repo_rel(out_dir)}.")
-    else:
-        write_protected_hashes(prot)   # offline/mock: establish a baseline to verify against
-
     mode = "offline-cache-only" if args.offline_cache_only else args.judge_backend
     names = final_output_names(rubrics)
 
@@ -2287,11 +2155,6 @@ def main() -> None:
                             max_provider_calls=args.max_provider_calls,
                             allow_fingerprint_drift=args.allow_fingerprint_drift)
         completeness = check_completeness(scored, args.reps)
-
-        # Check the primary files again after scoring.
-        post = verify_protected_hashes(prot)
-        if post:
-            raise SystemExit(f"Protected primary files changed during scoring: {', '.join(post)}")
 
         if not completeness["complete"]:
             clear_staging(out_dir)

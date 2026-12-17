@@ -23,27 +23,27 @@ def _d(eq_lhs, eq_rhs):
 
 # Equations derived from the problem statements.
 EXPECTED = {
-    # training — mixture
+    # training: mixture
     "train-1": _d(P(50)*x + P(20)*48, P(30)*(x + 48)),       # add 50% to 48L 20% -> 30%
     "train-2": _d(P(40)*30, P(25)*(30 + x)),                 # water to 30L 40% -> 25%
     "train-3": _d(P(60)*x + P(20)*(40 - x), P(34)*40),       # L of 60% in 40L 34%
     "train-4": _d(x + P(20)*36, P(40)*(x + 36)),             # pure acid to 36L 20% -> 40%
     "train-5": _d(P(70)*x + P(10)*42, P(30)*(x + 42)),       # add 70% to 42L 10% -> 30%
     "train-6": _d(P(50)*18, P(20)*(18 + x)),                 # water to 18L 50% -> 20%
-    # immediate — mixture
+    # immediate: mixture
     "immediate-1": _d(P(80)*x + P(20)*46, P(40)*(x + 46)),   # add 80% to 46L 20% -> 40%
     "immediate-2": _d(P(60)*8, P(20)*(8 + x)),               # water to 8L 60% -> 20%
     "immediate-3": _d(P(80)*x + P(30)*(50 - x), P(54)*50),   # L of 80% in 50L 54%
-    # interference — relative motion
+    # interference: relative motion
     "interfere-1": _d(3*x + 3*(x + 4), 60),                  # slower cyclist
     "interfere-2": _d(50*(x + 2), 70*x),                     # hours for 2nd car to catch
     "interfere-3": _d(36*(10 - x), 24*(10 + x)),             # current
     "interfere-4": _d(3*x + 3*(x + 20), 300),                # slower train
-    # delayed — mixture
+    # delayed: mixture
     "delayed-1": _d(P(50)*x + P(20)*52, P(30)*(x + 52)),     # add 50% to 52L 20% -> 30%
     "delayed-2": _d(P(40)*55, P(25)*(55 + x)),               # water to 55L 40% -> 25%
     "delayed-3": _d(x + P(20)*57, P(40)*(x + 57)),           # pure acid to 57L 20% -> 40%
-    # transfer — weighted averages in new contexts
+    # transfer: weighted averages in new contexts
     "transfer-1": _d(12*x + 7*(75 - x), 9*75),               # lb of $12 beans in 75lb $9
     "transfer-2": _d(x + P(30)*40, P(50)*(x + 40)),          # pure copper to 40kg 30% -> 50%
     "transfer-3": _d(93*x + 87*(30 - x), 91*30),             # gallons premium (octane blend)

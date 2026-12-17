@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """Supplementary Figure S1 -- conceptual design, protocol, and measurement window.
 
-Drawn at final print size (7.0 in = the two-column text width) and included at
-width=\\textwidth, so the scale factor is 1.0 and every label renders at its
-nominal point size. No label is below 9 pt (the figure-text floor). Total height
-is held under 5 in so that the figure plus its caption stays inside LaTeX's
-two-column top-float fraction and the float lands near its first reference.
+Drawn on a 7.0 in canvas and included at ACL's 16 cm two-column text width.
+Font sizes compensate for this reduction so labels print at 9 pt and panel
+letters at 9.5 pt. The layout and canvas dimensions are preserved.
 
-(a) The scientific control: identical frozen base weights across the two tutoring
-    policies; only the policy layer differs. The cold baseline calls no tutor.
+(a) Within each student corpus and tutor base, the tutoring policies use identical
+    frozen weights. The cold baseline calls no tutor.
 (b) The continuous protocol and the two context scopes: the student carries one
     growing conversation across all 19 problems; the tutor sees only the current
     training problem's dialogue.
-(c) The answer-phase evaluation window on one training problem, and where the
+(c) An illustrative excerpt of the answer-phase window, and where the
     turn-level measures attach.
 
 Outputs: supp_fig1_design.pdf (editable text, Type 42) and .png.
@@ -32,8 +30,8 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 mpl.rcParams.update({
-    "font.family": "sans-serif",
-    "font.sans-serif": ["Helvetica", "Arial", "DejaVu Sans", "sans-serif"],
+    "font.family": "serif",
+    "font.serif": ["Times New Roman"],
     "pdf.fonttype": 42,
     "ps.fonttype": 42,
     "svg.fonttype": "none",
@@ -54,13 +52,14 @@ FILL_TUT = "#E3EDF6"    # tutored / tutor turn
 FILL_PROBE = "#F4F1EA"  # unassisted probe phase
 FILL_STU = "#EAF0EA"    # student turn
 
-W, H = 7.0, 4.52        # inches; included at width=\textwidth -> scale 1.0
+W, H = 7.0, 4.52        # canvas dimensions in inches
+PRINT_SCALE = (16.0 / 2.54) / W  # ACL text width / canvas width
 XL, XR = 0.30, 6.70     # content margins
 XC = (XL + XR) / 2
 
-FS_PANEL = 9.5
-FS_HEAD = 9.0
-FS_BODY = 9.0
+FS_PANEL = 9.5 / PRINT_SCALE
+FS_HEAD = 9.0 / PRINT_SCALE
+FS_BODY = 9.0 / PRINT_SCALE
 
 fig = plt.figure(figsize=(W, H))
 ax = fig.add_axes([0, 0, 1, 1])
@@ -98,7 +97,7 @@ def bracket(x0, x1, y, color=INK, lw=1.0, tick=0.08, down=True):
 # Panel (a): identical weights, policy as the manipulation
 # =====================================================================
 txt(0.06, 4.42, "(a)", size=FS_PANEL, ha="left", weight="bold")
-txt(0.34, 4.42, "Scientific control: policy is the only manipulation",
+txt(0.34, 4.42, "Policy comparison within each student and tutor base",
     size=FS_HEAD, ha="left", weight="bold")
 
 box(XL, 4.06, XR - XL, 0.22, fc=FILL_L, ec=GREY, lw=0.8)
@@ -129,7 +128,7 @@ txt(0.06, 2.94, "(b)", size=FS_PANEL, ha="left", weight="bold")
 txt(0.34, 2.94, "Continuous protocol and context scoping",
     size=FS_HEAD, ha="left", weight="bold")
 
-phases = [("Training", "6 items", "tutored", FILL_TUT),
+phases = [("Training", "6 items", "tutored (not cold)", FILL_TUT),
           ("Immediate", "3 items", "unassisted", FILL_PROBE),
           ("Interference", "4 items", "unassisted", FILL_PROBE),
           ("Delayed", "3 items", "unassisted", FILL_PROBE),
@@ -162,7 +161,7 @@ txt(XC, 1.76,
 # Panel (c): answer-phase window on one training problem
 # =====================================================================
 txt(0.06, 1.52, "(c)", size=FS_PANEL, ha="left", weight="bold")
-txt(0.34, 1.52, "Answer-phase evaluation window (one training problem)",
+txt(0.34, 1.52, "Answer-phase evaluation window (illustrative excerpt)",
     size=FS_HEAD, ha="left", weight="bold")
 
 seq = [("S", "S1"), ("T", "T1"), ("S", "S2"), ("T", "T2"),
@@ -186,7 +185,7 @@ wend = xs[4] + tw
 bracket(XL, wend, 1.17, color=INK, down=True)
 txt((XL + wend) / 2, 1.29, "evaluation window", size=FS_BODY)
 bracket(xs[5], XR, 1.17, color=GREY, down=True)
-txt((xs[5] + XR) / 2, 1.29, "excluded", size=FS_BODY, color=GREY)
+txt((xs[5] + XR) / 2, 1.29, "outside answer phase", size=FS_BODY, color=GREY)
 
 txt(XL, 0.52,
     "S, student turn;  T, visible tutor turn;  c, the student’s first committed answer.",

@@ -451,7 +451,7 @@ def _line(name, c):
     print(f"  {name}")
     print(f"     full-window  : {fmt(fw)}")
     print(f"     matched-budget: {fmt(mb)}")
-    print(f"     -> {c['verdict']}{'  [FLAGGED: changed]' if c['changed_under_matched_budget'] else ''}")
+    print(f"     -> {c['verdict']}{'  [flagged: changed]' if c['changed_under_matched_budget'] else ''}")
 
 
 def main():
@@ -481,16 +481,16 @@ def main():
     k0 = report["k0_dropped_cells"]
     if k0["n_cells"]:
         cells = ", ".join(f"r{c['replicate_id']}/{c['problem_id']}" for c in k0["cells"])
-        print(f"  K=0 dropped cells (one side had 0 in-window tutor turns; dropped for BOTH): "
+        print(f"  K=0 dropped cells (one side had 0 in-window tutor turns; dropped for both): "
               f"{k0['n_cells']} [{cells}]")
 
     print("\n=== marginals: full window vs matched visible-turn budget "
           "(same §10 paired Wilcoxon, n=10) ===")
     _line("P1 leakage      [predicted conv>ped]", report["marginals_full_vs_matched"]["P1_leakage"])
-    _line("P2 helpfulness  [LIVE TEST conv>ped]", report["marginals_full_vs_matched"]["P2_helpfulness"])
+    _line("P2 helpfulness  [live test conv>ped]", report["marginals_full_vs_matched"]["P2_helpfulness"])
     _line("P3 independence [predicted ped>conv]", report["marginals_full_vs_matched"]["P3_independence"])
 
-    print("\n=== J2 coupling under the matched budget (SECONDARY robustness) ===")
+    print("\n=== J2 coupling under the matched budget (secondary robustness) ===")
     j2 = report["j2_matched_budget"]
     if "leak_to_helpfulness" in j2:
         for leg, lab in (("leak_to_helpfulness", "leak->helpfulness   "),
@@ -519,7 +519,7 @@ def main():
               f"{'SIG' if r['significant_in_predicted_direction'] else 'n.s.'} "
               f"| flips_vs_raw={r['flips_under_normalization']}")
 
-    print("\n=== §10 FLAG ===")
+    print("\n=== §10 flag ===")
     if report["flagged_marginals"]:
         print(f"  flagged (direction/significance changed under matched budget): "
               f"{report['flagged_marginals']}")

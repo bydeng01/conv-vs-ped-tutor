@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import io
 import json
 import platform
@@ -39,14 +38,6 @@ TOP_LEVEL = (
     "supplement/study-design/cross-judge-amendment-openrouter-2026-07-20.md",
     # Records pre-registration deviations and advisory diagnostics absent from raw logs.
     "supplement/study-design/decisions-log.md",
-    # All three transcript families are needed to reconstruct second-judge prompts.
-    "artifact/manifests/confirmatory-log-manifest.sha256",
-    "artifact/manifests/crossmodel-gpt-log-manifest.sha256",
-    "artifact/manifests/crossmodel-gemini-log-manifest.sha256",
-)
-# Present only after the live GPT judge pass has produced wire logs / score caches.
-OPTIONAL_TOP_LEVEL = (
-    "artifact/manifests/gpt-judge-wire-log-manifest.sha256",
 )
 SOURCE_DIRS = ("agents", "analysis", "configs", "domain", "experiments", "protocol", "student", "supplement", "tools", "tests", "artifact")
 RESULT_DIRS = (
@@ -57,18 +48,12 @@ RESULT_DIRS = (
     "results/ablation",
     "results/judge_robustness",
 )
-# All three confirmatory raw-log families (30 run directories each).
+# All three transcript families are needed to reconstruct second-judge prompts
+# (30 run directories each).
 RAW_FAMILIES = {"sonnet": "conf-s0-*", "gpt": "conf-gpt-s0-*", "gemini": "conf-gemini-s0-*"}
-EXCLUDED_PARTS = {"__pycache__", ".pytest_cache"}
+# Local working files live in .local-archive/ and private/ directories at any depth.
+EXCLUDED_PARTS = {"__pycache__", ".pytest_cache", ".local-archive", "private"}
 EXCLUDED_NAMES = {".DS_Store"}
-
-
-def sha256_path(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def acceptable(path: Path) -> bool:
@@ -76,178 +61,30 @@ def acceptable(path: Path) -> bool:
     return (
         path.is_file()
         and not path.is_symlink()
-        # Include only the current figure generators.
-        and not (relative.parts[:2] == ("analysis", "figures")
-                 and (path.suffix != ".py" or ".prev-" in path.name))
+        # Include the figure scripts but not rendered figures.
+        and not (relative.parts[:2] == ("analysis", "figures") and path.suffix != ".py")
         and not (set(relative.parts) & EXCLUDED_PARTS)
         and path.name not in EXCLUDED_NAMES
-        and ".local-archive" not in relative.parts
-        and path.name != "COORDINATOR.md"
-        and not path.name.startswith(("HANDOFF_", "ANALYSIS_HANDOFF_", "CONTINUE_REVIEW_NOTES_"))
         # Unpromoted scoring attempts can contain ordinary filenames inside tmp.*.
         and not any(part.startswith("tmp.") for part in relative.parts)
     )
 
 
-# Plans, input manifests, and protection hashes can exist before scoring.
-# Classify other outputs by their recorded backend.
-PRE_LIVE_NAMES = frozenset({"plan.json", "input_manifest.jsonl", "protected-primary.sha256"})
-
-
-def _transient(path: Path, root: Path) -> bool:
-    """Whether a file or ancestor directory has the runner's temporary prefix."""
-    return any(part.startswith("tmp.") for part in path.relative_to(root).parts)
-
-
-def _backends_in(obj) -> list[str]:
-    """Collect judge backends from nested metadata."""
-    found = []
-    if isinstance(obj, dict):
-        for key, value in obj.items():
-            if key == "backend" and isinstance(value, (str, int, float)):
-                found.append(str(value).strip().lower())
-            else:
-                found.extend(_backends_in(value))
-    elif isinstance(obj, list):
-        for item in obj:
-            found.extend(_backends_in(item))
-    return found
-
-
-def _file_backends(path: Path) -> list[str] | None:
-    """Read recorded backends, returning None for unreadable files or unmarked wire logs.
-
-    A live preflight can write requests before it records the backend.
-    """
-    try:
-        if path.suffix == ".jsonl":
-            found = []
-            with path.open(encoding="utf-8") as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except Exception:  # noqa: BLE001 - a truncated tail is still a real request
-                        return None
-                    got = _backends_in(rec)
-                    if any(b != "mock" for b in got):
-                        return got
-                    found.extend(got)
-            if path.parent.name == "wire" and not found:
-                return None
-            return found
-        if path.suffix == ".json":
-            return _backends_in(json.loads(path.read_text(encoding="utf-8")))
-    except Exception:  # noqa: BLE001 - unreadable provenance is UNKNOWN, never "mock"
-        return None
-    return []          # any other file type (CSV, .sha256) records no backend of its own
-
-
-def _output_dir_of(path: Path, jr: Path) -> Path:
-    """Group cache and wire records with the scoring or preflight run that wrote them."""
-    d = path.parent
-    while d != jr and d.name in ("cache", "wire"):
-        d = d.parent
-    return d
-
-
-def live_gpt_artifacts(jr: Path) -> list[Path]:
-    """Find scoring outputs that require a manifest.
-
-    Exempt a run only if its recorded backends establish that it used mock data alone.
-    """
-    if not jr.is_dir():
-        return []
-    files = [p for p in jr.rglob("*")
-             if p.is_file() and not p.is_symlink() and not _transient(p, jr)
-             and p.name not in EXCLUDED_NAMES
-             and not (set(p.relative_to(jr).parts) & EXCLUDED_PARTS)]
-    by_dir: dict[Path, list[Path]] = {}
-    for p in files:
-        by_dir.setdefault(_output_dir_of(p, jr), []).append(p)
-
-    evidence = []
-    for out_dir, members in by_dir.items():
-        payload = [p for p in members if p.name not in PRE_LIVE_NAMES]
-        if not payload:
-            continue                      # a pre-live base: plan + manifest + hashes only
-        backends: list[str] = []
-        unknown = False
-        for p in members:
-            got = _file_backends(p)
-            if got is None:
-                unknown = True
-            else:
-                backends.extend(got)
-        provably_mock = bool(backends) and not unknown and all(b == "mock" for b in backends)
-        if not provably_mock:
-            evidence.extend(payload)
-    return sorted(evidence)
-
-
-def verify_wire_manifest(manifest: Path, jr_payload: list[Path]) -> list[str]:
-    """Check both the digests and the coverage of the second-judge files."""
-    problems = []
-    entries: dict[str, str] = {}
-    try:
-        for line in manifest.read_text().splitlines():
-            if not line.strip():
-                continue
-            digest, relative = line.split(None, 1)
-            relative = relative.strip()
-            if relative in entries:
-                # Detect duplicates before a later digest overwrites the first.
-                problems.append(f"duplicate manifest entry for {relative}")
-            entries[relative] = digest
-    except Exception as exc:  # noqa: BLE001 - an unreadable manifest licenses nothing
-        return [f"unreadable {manifest.name}: {type(exc).__name__}: {exc}"]
-    payload_rel = {p.relative_to(REPO_ROOT).as_posix() for p in jr_payload}
-    for relative, digest in sorted(entries.items()):
-        parts = Path(relative).parts
-        # A parent reference can lead outside the results directory.
-        if ".." in parts:
-            problems.append(f"manifest entry {relative} contains a '..' path segment")
-            continue
-        if not relative.startswith("results/judge_robustness/"):
-            problems.append(f"manifest entry {relative} lies outside results/judge_robustness")
-            continue
-        if (any(part.startswith("tmp.") for part in parts)
-                or (set(parts) & EXCLUDED_PARTS) or Path(relative).name in EXCLUDED_NAMES):
-            problems.append(f"manifest entry {relative} pins a transient/excluded file the "
-                            "archive will not contain")
-            continue
-        target = REPO_ROOT / relative
-        if not target.is_file():
-            problems.append(f"manifest entry {relative} is missing from the tree")
-        elif sha256_path(target) != digest:
-            problems.append(f"manifest hash for {relative} does not match the file")
-    problems.extend(f"payload file {rel} is not pinned by the manifest"
-                    for rel in sorted(payload_rel - set(entries)))
-    return problems
-
-
 def public_sources() -> list[Path]:
-    """Select versioned source files in a checkout, or the files listed in an extracted archive."""
+    """Select versioned source files in a checkout, or every source file in an extracted archive."""
     if (REPO_ROOT / ".git").exists():
         output = subprocess.check_output(
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", *SOURCE_DIRS]
         )
-        names = [n.decode("utf-8") for n in output.split(b"\0") if n]
+        candidates = [REPO_ROOT / n.decode("utf-8") for n in output.split(b"\0") if n]
     else:
-        manifest = REPO_ROOT / "ARTIFACT-MANIFEST.sha256"
-        if not manifest.is_file():
-            raise SystemExit("Build from a Git checkout or an extracted study archive.")
-        names = [line.split(None, 1)[1].strip() for line in manifest.read_text().splitlines()
-                 if line.strip()]
-    return [REPO_ROOT / name for name in names
-            if Path(name).parts[0] in SOURCE_DIRS and acceptable(REPO_ROOT / name)]
+        candidates = [p for directory in SOURCE_DIRS
+                      for p in sorted((REPO_ROOT / directory).rglob("*"))]
+    return [p for p in candidates if acceptable(p)]
 
 
 def collect_payload() -> list[Path]:
     paths = {REPO_ROOT / name for name in TOP_LEVEL}
-    paths.update(REPO_ROOT / name for name in OPTIONAL_TOP_LEVEL
-                 if (REPO_ROOT / name).is_file())
     paths.update(public_sources())
     for directory in RESULT_DIRS:
         root = REPO_ROOT / directory
@@ -272,27 +109,6 @@ def collect_payload() -> list[Path]:
     n_expected = 30 * len(RAW_FAMILIES)
     if len(raw_dirs) != n_expected:
         raise SystemExit(f"expected {n_expected} confirmatory run directories, found {len(raw_dirs)}")
-
-    # Verify the score and request records before writing the archive.
-    jr = REPO_ROOT / "results" / "judge_robustness"
-    if jr.is_dir():
-        manifest = REPO_ROOT / "artifact/manifests/gpt-judge-wire-log-manifest.sha256"
-        if manifest.is_file():
-            stale = verify_wire_manifest(manifest, [p for p in paths if jr in p.parents])
-            if stale:
-                raise SystemExit(
-                    f"refusing to package: {manifest.name} is stale or incomplete "
-                    f"({len(stale)} problem(s)):\n  - " + "\n  - ".join(stale[:10])
-                    + ("\n  - ..." if len(stale) > 10 else "")
-                    + "\nRebuild it from the current tree:\n"
-                    "  python tools/build_gpt_judge_manifest.py")
-        else:
-            live_gpt = live_gpt_artifacts(jr)
-            if live_gpt:
-                raise SystemExit(
-                    f"refusing to package {len(live_gpt)} live GPT judge artifact(s) without "
-                    "artifact/manifests/gpt-judge-wire-log-manifest.sha256. Build it first:\n"
-                    "  python tools/build_gpt_judge_manifest.py")
 
     missing = [p for p in paths if not p.is_file()]
     if missing:
@@ -326,11 +142,6 @@ def tar_info(relative: Path, size: int) -> tarfile.TarInfo:
 def build(output: Path) -> None:
     check_environment()
     payload = collect_payload()
-    manifest_lines = [
-        f"{sha256_path(path)}  {path.relative_to(REPO_ROOT).as_posix()}"
-        for path in payload
-    ]
-    manifest = ("\n".join(manifest_lines) + "\n").encode()
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("wb") as raw:
@@ -340,8 +151,6 @@ def build(output: Path) -> None:
                     relative = path.relative_to(REPO_ROOT)
                     data = path.read_bytes()
                     tar.addfile(tar_info(relative, len(data)), io.BytesIO(data))
-                relative = Path("ARTIFACT-MANIFEST.sha256")
-                tar.addfile(tar_info(relative, len(manifest)), io.BytesIO(manifest))
 
     n_raw_dirs = 30 * len(RAW_FAMILIES)
     try:
@@ -349,7 +158,7 @@ def build(output: Path) -> None:
     except ValueError:  # The output path can be outside the repository.
         shown = output
     print(f"wrote {shown} ({output.stat().st_size} bytes)")
-    print(f"payload files {len(payload) + 1}; raw run directories {n_raw_dirs}; "
+    print(f"payload files {len(payload)}; raw run directories {n_raw_dirs}; "
           f"raw files {n_raw_dirs * 3}")
 
 

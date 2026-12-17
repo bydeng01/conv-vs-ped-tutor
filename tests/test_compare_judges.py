@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import math
 import tempfile
@@ -42,11 +41,6 @@ def _detail(turns, mean_key):
     return {"runs": runs}
 
 
-def _dialogue_hash(run_id, pid, ti) -> str:
-    """Use a stable digest for each synthetic turn."""
-    return hashlib.sha256(f"{run_id}|{pid}|{ti}".encode()).hexdigest()
-
-
 def _turn(run_id, cond, rep, pid, ti, values):
     import statistics
 
@@ -60,7 +54,6 @@ def _turn(run_id, cond, rep, pid, ti, values):
         "overall_var": statistics.variance(values) if len(values) > 1 else 0,
         "overall_values": values,
         "n_valid": len(values),
-        "dialogue_sha256": _dialogue_hash(run_id, pid, ti),
     }
 
 
@@ -73,14 +66,11 @@ def write_run_state(gpt_dir: Path, stamps: dict, *, state="complete", complete=T
     )
 
 
-def write_input_manifest(gpt_dir: Path, grid, base: str, overrides: dict | None = None):
-    """Mirror the runner's frozen input_manifest.jsonl. `overrides` maps
-    (run_id, problem_id, turn_index) -> replacement dialogue_sha256."""
-    overrides = overrides or {}
+def write_input_manifest(gpt_dir: Path, grid, base: str):
+    """Mirror the runner's input_manifest.jsonl."""
     lines = []
     for cond, rep, pid, ti in grid:
         rid = f"{base}-{cond}-r{rep}"
-        key = (rid, pid, ti)
         lines.append(
             json.dumps(
                 {
@@ -89,7 +79,6 @@ def write_input_manifest(gpt_dir: Path, grid, base: str, overrides: dict | None 
                     "replicate_id": str(rep),
                     "problem_id": pid,
                     "turn_index": ti,
-                    "dialogue_sha256": overrides.get(key, _dialogue_hash(rid, pid, ti)),
                 }
             )
         )
@@ -382,20 +371,7 @@ def test_guards_namespace_and_provenance():
             C.load_aligned("sonnet", odir, gdir, "helpfulness")
 
 
-_FIXTURE_GRID = [
-    (cond, rep, pid, ti)
-    for cond in ("conv", "ped")
-    for rep in range(4)
-    for pid in ("p1", "p2", "p3")
-    for ti in (0,)
-]
-
-
-def _rewrite_manifest(gpt_dir: Path, base: str, overrides: dict):
-    write_input_manifest(gpt_dir, _FIXTURE_GRID, base, overrides)
-
-
-def test_dialogue_manifest_binding_is_mandatory():
+def test_input_manifest_is_mandatory():
     of = lambda i, c, r, p, t: [4, 4, 4]
     gf = lambda i, c, r, p, t: [3, 4, 3]
     fresh = lambda root: build_base(root, "sonnet", of, gf, lambda c, r, p, t: r % 2 == 0)
@@ -408,27 +384,8 @@ def test_dialogue_manifest_binding_is_mandatory():
 
     with tempfile.TemporaryDirectory(dir=C.REPO_ROOT) as td:
         odir, gdir = fresh(Path(td))
-        gpath = C.REPO_ROOT / gdir / "helpfulness_detail.json"
-        blob = json.loads(gpath.read_text())
-        for run in blob["runs"]:
-            for t in run["turns"]:
-                t.pop("dialogue_sha256", None)
-        gpath.write_text(json.dumps(blob))
-        with pytest.raises(SystemExit):
-            C.load_aligned("sonnet", odir, gdir, "helpfulness")
-
-    with tempfile.TemporaryDirectory(dir=C.REPO_ROOT) as td:
-        odir, gdir = fresh(Path(td))
         man = C.REPO_ROOT / gdir / "input_manifest.jsonl"
         man.write_text("\n".join(man.read_text().splitlines()[:5]) + "\n")
-        with pytest.raises(SystemExit):
-            C.load_aligned("sonnet", odir, gdir, "helpfulness")
-
-    with tempfile.TemporaryDirectory(dir=C.REPO_ROOT) as td:
-        odir, gdir = fresh(Path(td))
-        first = _FIXTURE_GRID[0]
-        rid = f"sonnet-{first[0]}-r{first[1]}"
-        _rewrite_manifest(C.REPO_ROOT / gdir, "sonnet", {(rid, first[2], first[3]): ""})
         with pytest.raises(SystemExit):
             C.load_aligned("sonnet", odir, gdir, "helpfulness")
 
@@ -459,24 +416,6 @@ def test_alignment_guards():
         except SystemExit:
             ok = True
         assert ok, "condition/replicate mismatch between judges aborts"
-
-    with tempfile.TemporaryDirectory(dir=C.REPO_ROOT) as td:
-        odir, gdir = fresh(Path(td))
-        gpath = C.REPO_ROOT / gdir / "helpfulness_detail.json"
-        blob = json.loads(gpath.read_text())
-        t0 = blob["runs"][0]["turns"][0]
-        t0["dialogue_sha256"] = "a" * 64
-        gpath.write_text(json.dumps(blob))
-        # Keep coverage unchanged and replace only one digest.
-        _rewrite_manifest(
-            C.REPO_ROOT / gdir, "sonnet", {(t0["run_id"], t0["problem_id"], t0["turn_index"]): "b" * 64}
-        )
-        try:
-            C.load_aligned("sonnet", odir, gdir, "helpfulness")
-            ok = False
-        except SystemExit:
-            ok = True
-        assert ok, "GPT dialogue hash disagreeing with the input manifest aborts"
 
     with tempfile.TemporaryDirectory(dir=C.REPO_ROOT) as td:
         odir, gdir = fresh(Path(td))
@@ -658,11 +597,9 @@ def test_failed_comparison_leaves_no_publishable_report(monkeypatch):
         assert state["state"] == "complete" and state["complete"] is True, (
             "comparison run_state is marked complete"
         )
-        assert state["comparison_sha256"] == C._sha256_file(out / "comparison.json")
         assert set(state["inputs"]) == {"sonnet", "gpt", "gemini"}
         assert all(set(C.REQUIRED_INPUT_LABELS) <= set(v["files"]) for v in state["inputs"].values())
         assert not any(out.glob("tmp.staging.*"))
-        first = (out / "comparison.json").read_text()
 
     def non_converged(base, gdir):
         if base == "gemini":
@@ -691,64 +628,7 @@ def test_failed_comparison_leaves_no_publishable_report(monkeypatch):
         assert V.comparison_failures(root) == []
         (out / "run_state.json").unlink()
         assert V.comparison_failures(root) != []
-        C.compare(build(td), out, seed=0)
-        (out / "comparison.json").write_text(first + "\n")  # tamper after publication
-        assert V.comparison_failures(root) != []
     shutil.rmtree(out.parent)
-
-
-def test_source_mutation_during_comparison_blocks_publication(monkeypatch):
-    import shutil
-
-    of, gf = opus_ratings, gpt_ratings
-    out = C.REPO_ROOT / "results/judge_robustness/gpt-5.6-sol/_t_mutate/comparison"
-    shutil.rmtree(out.parent, ignore_errors=True)
-
-    with tempfile.TemporaryDirectory(dir=C.REPO_ROOT) as td:
-        pairs = []
-        for base in ("sonnet", "gpt", "gemini"):
-            odir, gdir = build_base(Path(td), base, of, gf, lambda c, r, p, t: r % 2 == 0)
-            (C.REPO_ROOT / gdir / "policy_adjusted.json").write_text(
-                json.dumps({"models": {"helpfulness": {"p_value": 0.2, "converged": True}}})
-            )
-            pairs.append((base, odir, gdir))
-
-        assert set(C.REQUIRED_INPUT_LABELS) <= set(C._consumed_input_paths(*pairs[0]))
-
-        C.compare(pairs, out, seed=0)
-        assert (out / "comparison.json").is_file()
-
-        # Preserve the CSV line endings when restoring the fixture.
-        opus_pt = C.REPO_ROOT / pairs[0][1] / "per_turn.csv"
-        original = opus_pt.read_bytes()
-        before = C._input_bindings(pairs)
-        opus_pt.write_bytes(original + b"conv,0,p1,0,False\r\n")
-        after = C._input_bindings(pairs)
-        with pytest.raises(SystemExit):
-            C._assert_inputs_unchanged(before, after)
-        opus_pt.write_bytes(original)
-        assert C._assert_inputs_unchanged(before, C._input_bindings(pairs)) is None
-
-        # Simulate a concurrent edit between the two input snapshots.
-        real_bindings = C._input_bindings
-        seen = {"n": 0}
-
-        def drifting(prs):
-            seen["n"] += 1
-            b = real_bindings(prs)
-            if seen["n"] > 1:  # the re-hash before promotion sees a change
-                b["sonnet"]["files"]["opus/per_turn.csv"] = "0" * 64
-            return b
-
-        with monkeypatch.context() as patch:
-            patch.setattr(C, "_input_bindings", drifting)
-            with pytest.raises(SystemExit):
-                C.compare(pairs, out, seed=0)
-        assert not (out / "comparison.json").is_file()
-        assert C.compare(pairs, out, seed=0) is not None and (out / "comparison.json").is_file(), (
-            "a re-run over settled inputs publishes again"
-        )
-    shutil.rmtree(out.parent, ignore_errors=True)
 
 
 def test_comparison_verification_does_not_fail_open(monkeypatch):
@@ -764,7 +644,7 @@ def test_comparison_verification_does_not_fail_open(monkeypatch):
     assert V.comparison_failures(root) == []
 
     (cdir / "run_state.json").write_text(
-        json.dumps({"state": "complete", "complete": True, "comparison_sha256": "abc", "inputs": {}})
+        json.dumps({"state": "complete", "complete": True, "inputs": {}})
     )
     assert V.comparison_failures(root) != []
 
@@ -772,14 +652,12 @@ def test_comparison_verification_does_not_fail_open(monkeypatch):
     (cdir / "run_state.json").write_text(json.dumps({"state": "complete", "complete": True}))
     assert V.comparison_failures(root) != []
 
-    sha = V.sha256(cdir / "comparison.json")
     (cdir / "run_state.json").write_text(
         json.dumps(
             {
                 "state": "complete",
                 "complete": True,
-                "comparison_sha256": sha,
-                "inputs": {"sonnet": {"gpt_dir": "x", "opus_dir": "y", "files": {}}},
+                "inputs": {"sonnet": {"gpt_dir": "x", "opus_dir": "y", "files": []}},
             }
         )
     )

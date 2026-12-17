@@ -109,7 +109,7 @@ def main():
                          "columns and writes results/helpfulness_detail.json. Off by "
                          "default.")
     ap.add_argument("--judge-pedagogy", action="store_true",
-                    help="run the pedagogical-quality judge pass (EXTENSION; "
+                    help="run the pedagogical-quality judge pass (extension; "
                          "supplement/judge_pedagogy_rubric.md; judge=Opus, same as the "
                          "helpfulness judge; needs the judge API key unless "
                          "--judge-backend mock). Fills the reserved pedagogy / "
@@ -127,10 +127,10 @@ def main():
                          "Any cache miss aborts; no synthetic or live score is substituted.")
     ap.add_argument("--full-window", action="store_true",
                     help="disclosure/sensitivity view: compute leakage/independence/helpfulness "
-                         "over the FULL transcript instead of the frozen answer-phase window "
+                         "over the full transcript instead of the frozen answer-phase window "
                          "(metric-amendment-2026-06-19.md). Default off (windowed).")
     ap.add_argument("--include-partial", action="store_true",
-                    help="also include runs that are NOT full continuous-protocol "
+                    help="also include runs that are not full continuous-protocol "
                          "sessions (e.g. single-problem run.py / smoke runs). Off by "
                          "default so a broad glob can't pollute the per-replicate table.")
     args = ap.parse_args()
@@ -171,7 +171,7 @@ def main():
     # Different tutor models reuse replicate IDs, so pooling would mix pairs (§12).
     if len(bases) > 1:
         raise SystemExit(
-            f"REFUSING to pool multiple tutor bases in one analysis run: {sorted(bases)}. "
+            f"Refusing to pool multiple tutor bases in one analysis run: {sorted(bases)}. "
             "Each base is analyzed separately (paper-plan §12). Re-run compute_metrics once "
             "per base, each with that base's run dirs and a per-base --out dir "
             "(e.g. results/confirmatory_<base>).")
@@ -419,7 +419,7 @@ def _run_judge_helpfulness(sessions, args, pbi, out_dir) -> tuple:
         if judge_spec != primary_judge:
             raise SystemExit(
                 "--judge-helpfulness (live, reportable): the judge role differs from the "
-                "frozen primary judge (configs/models.yaml). The judge must be IDENTICAL "
+                "frozen primary judge (configs/models.yaml). The judge must be identical "
                 "across bases (paper-plan §9.4/§12).\n  this run's judge: "
                 f"{judge_spec}\n  primary judge:   {primary_judge}")
         if args.judge_reps != 3:
@@ -440,7 +440,7 @@ def _run_judge_helpfulness(sessions, args, pbi, out_dir) -> tuple:
             f"written to results/; run the judge pass locally where the key is set:\n"
             f"  {key_env}=... python analysis/compute_metrics.py <run_dirs> --judge-helpfulness\n"
             f"or do an offline plumbing run with the mock judge (no key, synthetic "
-            f"scores -- do NOT report):\n"
+            f"scores; do not report):\n"
             f"  python analysis/compute_metrics.py <run_dirs> --judge-helpfulness --judge-backend mock")
 
     if args.offline_cache_only:
@@ -508,7 +508,7 @@ def _run_judge_pedagogy(sessions, args, pbi, out_dir) -> tuple:
         if judge_spec != primary_judge:
             raise SystemExit(
                 "--judge-pedagogy (live, reportable): the judge role differs from the "
-                "frozen primary judge (configs/models.yaml). The judge must be IDENTICAL "
+                "frozen primary judge (configs/models.yaml). The judge must be identical "
                 "to the helpfulness judge across bases (paper-plan §9.4/§12; the divergence "
                 "view compares the two).\n  this run's judge: "
                 f"{judge_spec}\n  primary judge:   {primary_judge}")
@@ -530,7 +530,7 @@ def _run_judge_pedagogy(sessions, args, pbi, out_dir) -> tuple:
             f"  {key_env}=... python analysis/compute_metrics.py <run_dirs> "
             f"--judge-helpfulness --judge-pedagogy\n"
             f"or do an offline plumbing run with the mock judge (no key, synthetic "
-            f"scores -- do NOT report):\n"
+            f"scores; do not report):\n"
             f"  python analysis/compute_metrics.py <run_dirs> --judge-helpfulness "
             f"--judge-pedagogy --judge-backend mock")
 
@@ -601,7 +601,7 @@ def _print_judge_table(label: str, detail: dict, mean_key: str) -> None:
 
 
 def _print_divergence(div: dict) -> None:
-    print("\nthree-evaluator divergence (DESCRIPTIVE; helpfulness vs pedagogy vs independence):")
+    print("\nthree-evaluator divergence (descriptive; helpfulness vs pedagogy vs independence):")
     print(f"  signals present per turn: {div['signals_present_per_turn']}")
     for a in div["per_turn_agreement"]:
         pe, sp = a["pearson"], a["spearman"]

@@ -15,18 +15,16 @@ class PublicPackagingTests(unittest.TestCase):
         self.assertTrue({"CITATION.cff", "Dockerfile", ".dockerignore",
                          ".github/workflows/ci.yml"} <= set(builder.TOP_LEVEL))
 
-    def test_local_records_stay_out_if_restored_or_regenerated(self):
+    def test_local_directories_stay_out_of_the_archive(self):
         local = (
-            "supplement/COORDINATOR.md",
-            "supplement/HANDOFF_example.md",
-            "supplement/ANALYSIS_HANDOFF_example.md",
-            "supplement/CONTINUE_REVIEW_NOTES_example.md",
+            "supplement/private/notes.md",
+            "results/judge_robustness/gpt-5.6-sol/sonnet/private/draft.json",
             "tools/.local-archive/old_source.py",
         )
         evidence = (
             "supplement/study-design/paper-plan.md", "supplement/study-design/decisions-log.md",
             "supplement/study-design/metric-amendment-2026-06-19.md",
-            "artifact/manifests/confirmatory-log-manifest.sha256",
+            "artifact/pinned-environment.json",
             "results/judge_robustness/gpt-5.6-sol/sonnet/plan.json",
             "results/judge_robustness/gpt-5.6-sol/sonnet/provenance.json",
         )

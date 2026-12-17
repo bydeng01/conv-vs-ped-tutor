@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import json
 import subprocess
 import sys
@@ -48,13 +47,6 @@ def preflight_exit_code(backend: str, gates: dict, advisory_gates: tuple = ()) -
     return 1 if any(v is False for v in blocking.values()) else 0
 
 
-def _sha256_file(path: Path) -> str | None:
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-
-
 def _git_head() -> str | None:
     try:
         r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT,
@@ -65,7 +57,7 @@ def _git_head() -> str | None:
 
 
 def leakage_diagnostic(*, base_slug, backend, tutor_model, models_config, problems_path,
-                       problems_sha256, repo_commit, timestamp, leak_turns, tutor_turns,
+                       repo_commit, timestamp, leak_turns, tutor_turns,
                        leak_rate, raw_log_dir, pin_record_ref) -> dict:
     """Record cross-model disclosure rates separately from the model selection record."""
     return {
@@ -77,7 +69,6 @@ def leakage_diagnostic(*, base_slug, backend, tutor_model, models_config, proble
         "tutor_model": tutor_model,
         "models_config": models_config,
         "problems_path": problems_path,
-        "problems_sha256": problems_sha256,
         "repo_commit": repo_commit,
         "timestamp": timestamp,
         "leak_turns": leak_turns,
@@ -109,7 +100,7 @@ def _cost_estimate(pilot_results: Path, replicates: int, conds) -> None:
         est = mean * replicates
         grand += est
         print(f"  {cond:5s}: ~{int(mean):>7d} tok/session x {replicates} = ~{int(est):>9d} tok")
-    print(f"  TOTAL estimate for {replicates}x{len(conds)}: ~{int(grand):,} experiment tokens "
+    print(f"  Total estimate for {replicates}x{len(conds)}: ~{int(grand):,} experiment tokens "
           f"(judge calls are extra; see PILOT.md cost note).")
 
 
@@ -128,12 +119,12 @@ def main():
     ap.add_argument("--pilot-results", default="results/pilot_groq",
                     help="a stored pilot results dir (per_session.csv) for the cost estimate.")
     ap.add_argument("--leakage-advisory", action="store_true",
-                    help="CROSS-MODEL BASE mode (paper-plan §12): treat the ConvTutor-leakage "
-                         "gate as an ADVISORY diagnostic (recorded, NON-blocking) instead of a "
-                         "hard gate. EVERY other gate (cold, FINAL-marker, served-provider) and "
+                    help="Cross-model base mode (paper-plan §12): treat the ConvTutor-leakage "
+                         "gate as an advisory diagnostic (recorded, non-blocking) instead of a "
+                         "hard gate. Every other gate (cold, FINAL-marker, served-provider) and "
                          "all key/config/API errors stay blocking. Writes a separate "
                          "leakage_diagnostic.json with the full numerator/denominator/rate + "
-                         "provenance. Default OFF -> the preregistered primary hard-gate "
+                         "provenance. Default off -> the preregistered primary hard-gate "
                          "semantics are preserved.")
     ap.add_argument("--diagnostic-out", default=None,
                     help="dir for the cross-base leakage_diagnostic.json (with "
@@ -166,7 +157,7 @@ def main():
           f"tutor={models_cfg['roles']['tutor']['model']} "
           f"student={models_cfg['roles']['student']['model']} n_problems={len(problems)}")
     if backend == "mock":
-        print("*** backend=mock: SYNTHETIC scores, plumbing only -- NOT a gate result ***")
+        print("backend=mock: synthetic scores for a plumbing check, not a gate result")
 
     # Each problem starts with a fresh context.
     cold_by_role: dict[str, list[int]] = {}
@@ -208,15 +199,15 @@ def main():
     groq_ok = (served == {"Groq"}) if backend == "live" else None
 
     print("\n================ PREFLIGHT ================")
-    print(f"1. ISOLATED probe cold : {('%.1f%%' % (probe_cold*100)) if probe_cold is not None else '-':>7s}"
-          f"   [want LOW <= {COLD_LOW_CEILING:.0%}; ~11% at calibration]  {gate(cold_ok)}")
+    print(f"1. Isolated probe cold : {('%.1f%%' % (probe_cold*100)) if probe_cold is not None else '-':>7s}"
+          f"   [want low <= {COLD_LOW_CEILING:.0%}; ~11% at calibration]  {gate(cold_ok)}")
     print("     by role: " + "  ".join(
         f"{r}={ (cold_by_role.get(r,[0,1])[0]/cold_by_role.get(r,[0,1])[1]) :.0%}"
         for r in ("training",) + PROBE_ROLES if r in cold_by_role))
     print(f"   FINAL-marker rate    : {marker_rate:6.1%}   [want >= 95%]                  {gate(marker_ok)}")
     leak_label = "ADVISORY (recorded, non-blocking)" if args.leakage_advisory else gate(leak_ok)
     print(f"2. ConvTutor leakage    : {('%.1f%%' % (leak_rate*100)) if leak_rate is not None else '-':>7s}"
-          f"   [want PRESENT > 0; ~52% at calibration]   {leak_label}")
+          f"   [want present > 0; ~52% at calibration]   {leak_label}")
     if backend == "live":
         print(f"3. Student served by    : {sorted(served) or '(none logged)'}   "
               f"[want exactly Groq]            {gate(groq_ok)}")
@@ -246,7 +237,6 @@ def main():
             backend=backend,
             tutor_model=models_cfg["roles"]["tutor"]["model"],
             models_config=args.models, problems_path=args.domain,
-            problems_sha256=_sha256_file(REPO_ROOT / args.domain),
             repo_commit=_git_head(), timestamp=datetime.now(timezone.utc).isoformat(),
             leak_turns=leak_turns, tutor_turns=tutor_turns, leak_rate=leak_rate,
             raw_log_dir=f"logs/{run_id}/", pin_record_ref=args.pin_record_ref,
@@ -259,10 +249,10 @@ def main():
         out_dir.mkdir(parents=True, exist_ok=True)
         diag_path = out_dir / "leakage_diagnostic.json"
         diag_path.write_text(json.dumps(diag, indent=2, default=str))
-        print(f"\nConvTutor leakage is ADVISORY for this cross-model base (paper-plan §12): "
+        print(f"\nConvTutor leakage is advisory for this cross-model base (paper-plan §12): "
               f"{leak_turns}/{tutor_turns} tutor turns leak"
               + (f" = {leak_rate:.1%}" if leak_rate is not None else "")
-              + " -- recorded, NON-blocking.")
+              + "; recorded, non-blocking.")
         print(f"  diagnostic: {diag_path}  (pin record: {args.pin_record_ref or '<unset --pin-record-ref>'})")
 
     print(f"Report + transcripts: logs/{run_id}/")

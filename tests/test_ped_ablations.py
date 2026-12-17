@@ -32,7 +32,7 @@ ATTEMPT = [Turn("student", "I tried 0.5*x + 0.2*48 = 0.3*(x+48) but got stuck.")
 SCENARIOS = [("asked", ASKED, "defer"), ("stuck", STUCK, "decompose"), ("attempt", ATTEMPT, "hint")]
 
 # Pre-registered spec per variant: dropped node, the realized responder for each scenario,
-# and the per-turn model-call count. (decisions-log 2026-06-30; configs/ped_{variant}.yaml.)
+# and the per-turn model-call count. (decisions-log.md, June 27–30; configs/ped_{variant}.yaml.)
 SPEC = {
     "configs/ped_no_gate.yaml": {
         "drop": "deferral_gate",

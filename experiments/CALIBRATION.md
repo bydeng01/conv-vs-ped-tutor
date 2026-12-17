@@ -1,19 +1,20 @@
-# Student and tutor calibration
+# Student and problem calibration
 
-Before freezing the algebra set, we checked whether the simulated student struggled with unfamiliar problems and whether ConvTutor disclosed answers. The calibration uses a separate [problem set](../domain/algebra/calibration.yaml). The confirmatory preflight tests the final student on the [study problems](../domain/algebra/problems.yaml).
+Before confirmatory collection, the authors tested whether the student struggled with unaided algebra and whether a conversational tutor revealed answers during training. These checks guided the choice of student and problems. The [calibration set](../domain/algebra/calibration.yaml) is separate from the [19 study problems](../domain/algebra/problems.yaml).
 
-From the repository root, set `CEREBRAS_API_KEY` for the tutor and `GROQ_API_KEY` for the student, then run the original [calibration configuration](../configs/models.free.yaml).
-
-```bash
-python experiments/calibrate.py --models configs/models.free.yaml
-```
-
-Each problem is attempted first without a tutor and then with ConvTutor. The report gives unaided accuracy, the proportion of tutor turns that disclosed an answer, student requests for answers, restatements, and use of the `FINAL ANSWER` marker. The design targets were 20–40% unaided accuracy on test probes and disclosure on at least 20% of tutor turns. The runner prints its run directory and saves `calibration_report.json` and the transcripts there.
-
-To measure unaided accuracy on these same calibration problems with the final Llama student, set `OPENROUTER_API_KEY` and run the student alone.
+From the repository root, run the original exploratory configuration using `GROQ_API_KEY` for the student and `CEREBRAS_API_KEY` for the tutor:
 
 ```bash
-python experiments/calibrate.py --models configs/models.yaml --cold-only
+python experiments/calibrate.py --backend live --models configs/models.free.yaml
 ```
 
-The published study used a separate preflight threshold of at most 30% correct on the frozen, isolated test probes. The [live run instructions](RUN.md) describe that check.
+The script runs each problem from a fresh context and reports unaided accuracy, final-answer marker frequency, and ConvTutor's leakage rate. It saves the report and transcripts under the printed `logs/calib-*/` directory. The exploratory calibration aimed for 20–40% unaided accuracy and roughly 20% or more leaking tutor turns.
+
+To check isolated difficulty on the study problems with the Llama serving configuration, use `OPENROUTER_API_KEY` and run:
+
+```bash
+python experiments/calibrate.py --backend live --models configs/models.yaml \
+  --domain domain/algebra/problems.yaml --cold-only
+```
+
+The student starts each problem with an empty context in this diagnostic. During the experiment it retained earlier exchanges across problems, including during the unaided probes. The live [confirmatory runbook](RUN.md) gives the final preflight criteria.

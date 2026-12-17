@@ -1,4 +1,4 @@
-"""Descriptive ablation analysis (paper-plan.md §14; decisions-log.md 2026-06-30).
+"""Descriptive ablation analysis (paper-plan.md §14; decisions-log.md, June 27–30).
 
 Reads metric tables containing ablation conditions and reused primary baselines:
 
@@ -176,13 +176,13 @@ def main():
     per_session = _read_csv(d / "per_session.csv")
     per_turn = _read_csv(d / "per_turn.csv")
     if not per_session:
-        raise SystemExit(f"no per_session.csv in {d} — run compute_metrics into this dir first.")
+        raise SystemExit(f"no per_session.csv in {d}; run compute_metrics into this dir first.")
 
     present = sorted({r["condition"] for r in per_session})
     abl_present = [c for c in ABLATION_CONDITIONS if c in present]
     if not abl_present:
         raise SystemExit(
-            f"no ablation conditions in {d} (found {present}). This DESCRIPTIVE script is for "
+            f"no ablation conditions in {d} (found {present}). This descriptive script is for "
             f"the ablation out dir (results/ablation), not the primary; it never runs the frozen "
             f"§10 inference. Point it at a dir that contains ablation cells.")
 
@@ -215,7 +215,7 @@ def main():
     }
     (d / "ablation_analysis.json").write_text(_scrub_paths(json.dumps(report, indent=2, default=str)))
 
-    print("\n=== ablation marginals (per-session; DESCRIPTIVE; variant - baseline, paired by "
+    print("\n=== ablation marginals (per-session; descriptive; variant - baseline, paired by "
           "replicate) ===")
     print("  (leakage/independence reported as the variant mean; diff vs each baseline below)")
     for v in abl_present:
@@ -225,7 +225,7 @@ def main():
             r1 = b["vs_baseline"][col]
             r2 = b["vs_separation_reference"][col]
             if r1.get("n_pairs", 0) == 0 and r2.get("n_pairs", 0) == 0:
-                print(f"    {col:20s} (absent — e.g. needs the judge pass)")
+                print(f"    {col:20s} (absent; e.g. needs the judge pass)")
                 continue
             vm = r1.get("variant_mean")
             pct = col in ("leakage_rate", "independence_ratio")
@@ -240,7 +240,7 @@ def main():
             print(f"    {col:20s} {seg}")
 
     if coupling:
-        print("\n=== leak -> next-turn independence coupling (per condition; fit SEPARATELY, "
+        print("\n=== leak -> next-turn independence coupling (per condition; fit separately, "
               "never pooled) ===")
         for c in coupling_conditions:
             cp = coupling.get(c)

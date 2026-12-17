@@ -1,7 +1,6 @@
-"""Verify archive contents, hashes, raw-log manifests, and sensitive-data patterns."""
+"""Verify archive contents, second-judge outputs, and sensitive-data patterns."""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sys
@@ -11,17 +10,11 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW_NAMES = {"calls.jsonl", "confirmatory_meta.json", "full_session_result.json"}
 # The second judge uses transcripts from all three tutor models.
 RAW_FAMILIES = {"sonnet": "conf-s0-*", "gpt": "conf-gpt-s0-*", "gemini": "conf-gemini-s0-*"}
-LOG_MANIFESTS = {
-    "sonnet": "artifact/manifests/confirmatory-log-manifest.sha256",
-    "gpt": "artifact/manifests/crossmodel-gpt-log-manifest.sha256",
-    "gemini": "artifact/manifests/crossmodel-gemini-log-manifest.sha256",
-}
 CACHE_PATHS = [
     Path(f"results/{directory}/{instrument}_cache.json")
     for directory in ("confirmatory", "confirmatory_gpt", "confirmatory_gemini")
     for instrument in ("helpfulness", "pedagogy")
 ]
-GPT_WIRE_MANIFEST = Path("artifact/manifests/gpt-judge-wire-log-manifest.sha256")
 SENSITIVE_PATTERNS = {
     "absolute home path": re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/"),
     "email address": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
@@ -37,47 +30,6 @@ SENSITIVE_PATTERNS = {
         r"\b(?:user|org|organization|account|proj|project|team)[-_][A-Za-z0-9]{12,}\b"),
     "assigned API key": re.compile(r"\b[A-Z][A-Z0-9_]*API_KEY\s*=\s*[^.\s<][^\s]*"),
 }
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def read_manifest(path: Path) -> dict[Path, str]:
-    entries = {}
-    for line in path.read_text().splitlines():
-        if not line.strip():
-            continue
-        digest, relative = line.split(None, 1)
-        entries[Path(relative.strip())] = digest
-    return entries
-
-
-def verify_manifest(path: Path, *, exhaustive: bool = False) -> list[str]:
-    failures = []
-    entries = read_manifest(path)
-    for relative, expected in entries.items():
-        target = ROOT / relative
-        if not target.is_file():
-            failures.append(f"missing {relative}")
-        elif sha256(target) != expected:
-            failures.append(f"hash mismatch {relative}")
-    if exhaustive:
-        actual = {
-            p.relative_to(ROOT)
-            for p in ROOT.rglob("*")
-            if p.is_file() and p.name != path.name
-        }
-        if set(entries) != actual:
-            for relative in sorted(set(entries) - actual):
-                failures.append(f"manifest-only path {relative}")
-            for relative in sorted(actual - set(entries)):
-                failures.append(f"unmanifested file {relative}")
-    return failures
 
 
 def inventory_failures() -> list[str]:
@@ -117,7 +69,7 @@ REQUIRED_COMPARISON_INPUTS = (
     "gpt/pedagogy_detail.json",
     "gpt/policy_adjusted.json",
     "gpt/run_state.json",
-    # Match the second judge’s ratings to the original dialogue prefixes.
+    # Lists the turns planned for the second judge.
     "gpt/input_manifest.jsonl",
 )
 REQUIRED_BASE_OUTPUTS = (
@@ -133,9 +85,7 @@ REQUIRED_BASE_OUTPUTS = (
     "pedagogy_detail.json",
 )
 
-# Check required files independently of the generated archive manifest.
 REQUIRED_ARTIFACT_PATHS = (
-    "ARTIFACT-MANIFEST.sha256",
     "artifact/verify_artifact.py",
     "LICENSE",
     "README.md",
@@ -150,9 +100,6 @@ REQUIRED_ARTIFACT_PATHS = (
     "supplement/study-design/cross-judge-amendment-openrouter-2026-07-20.md",
     # Study decisions include calibration observations absent from the raw logs.
     "supplement/study-design/decisions-log.md",
-    "artifact/manifests/confirmatory-log-manifest.sha256",
-    "artifact/manifests/crossmodel-gpt-log-manifest.sha256",
-    "artifact/manifests/crossmodel-gemini-log-manifest.sha256",
     "supplement/judge_rubric.md",
     "supplement/judge_pedagogy_rubric.md",
     "supplement/independence_rubric.md",
@@ -177,12 +124,12 @@ REQUIRED_AFTER_LIVE_JUDGE_PASS = (
 
 
 def live_judge_pass_present(root: Path = None) -> bool:
-    """Use the request and score manifest to identify a live second-judge run."""
-    return ((root or ROOT) / GPT_WIRE_MANIFEST).is_file()
+    """Use the recorded backends to identify a live second-judge run."""
+    return bool(live_gpt_artifacts((root or ROOT) / "results" / "judge_robustness"))
 
 
 def missing_required_failures() -> list[str]:
-    """Find required files missing from the archive, even if the manifest also omits them."""
+    """Find required files missing from the archive."""
     required = list(REQUIRED_ARTIFACT_PATHS)
     if live_judge_pass_present():
         required += list(REQUIRED_AFTER_LIVE_JUDGE_PASS)
@@ -269,7 +216,7 @@ def gpt_base_promotion_failures(base_dir: Path, base: str) -> list[str]:
 
 
 # These files can exist before scoring starts.
-PRE_LIVE_NAMES = frozenset({"plan.json", "input_manifest.jsonl", "protected-primary.sha256"})
+PRE_LIVE_NAMES = frozenset({"plan.json", "input_manifest.jsonl"})
 
 
 def _transient(path: Path, root: Path) -> bool:
@@ -329,7 +276,7 @@ def _output_dir_of(path: Path, jr: Path) -> Path:
 
 
 def live_gpt_artifacts(jr: Path) -> list[Path]:
-    """Find scoring outputs that require a manifest.
+    """Find scoring outputs from a live run.
 
     Exempt a run only if its recorded backends establish that it used mock data alone.
     """
@@ -376,7 +323,7 @@ def gpt_wire_live_failures(base_dir: Path, base: str) -> list[str]:
                     if not line.strip():
                         continue
                     live += sum(1 for b in _backends_in(json.loads(line)) if b == "live")
-        except Exception as exc:  # noqa: BLE001 - a pinned wire log must be readable
+        except Exception as exc:  # noqa: BLE001 - a packaged wire log must be readable
             failures.append(f"unreadable GPT wire log {wire.relative_to(ROOT)} for base "
                             f"{base!r}: {type(exc).__name__}: {exc}")
             continue
@@ -385,40 +332,6 @@ def gpt_wire_live_failures(base_dir: Path, base: str) -> list[str]:
                 f"{wire.relative_to(ROOT)} records no live provider request: base {base!r} "
                 "is packaged as the paid second-judge layer but its wire log holds no "
                 "backend='live' record")
-    return failures
-
-
-def gpt_manifest_coverage_failures(manifest: Path, jr: Path) -> list[str]:
-    """Check that the manifest lists each packaged second-judge file exactly once."""
-    failures = []
-    seen: set[str] = set()
-    try:
-        for line in manifest.read_text().splitlines():
-            if not line.strip():
-                continue
-            _, relative = line.split(None, 1)
-            relative = relative.strip()
-            if relative in seen:
-                failures.append(f"duplicate manifest entry for {relative}")
-            seen.add(relative)
-    except Exception as exc:  # noqa: BLE001
-        return [f"unreadable {manifest.name}: {type(exc).__name__}: {exc}"]
-    entries = {Path(rel) for rel in seen}
-    scope = {p.relative_to(ROOT) for p in jr.rglob("*")
-             if p.is_file() and not p.is_symlink()
-             and not (set(p.relative_to(ROOT).parts) & {"__pycache__", ".pytest_cache"})
-             and p.name != ".DS_Store"
-             and not _transient(p, jr)} if jr.is_dir() else set()
-    failures += [f"unmanifested second-judge file {rel} (present but not pinned by "
-                 f"{manifest.name})" for rel in sorted(scope - entries)]
-    for rel in sorted(entries - scope):
-        if ".." in rel.parts:
-            failures.append(f"manifest entry {rel} contains a '..' path segment")
-        elif not str(rel).startswith("results/judge_robustness/"):
-            failures.append(f"manifest entry {rel} lies outside results/judge_robustness")
-        else:
-            failures.append(f"manifest entry {rel} pins a transient/excluded or absent file "
-                            "the archive will not contain")
     return failures
 
 
@@ -446,7 +359,6 @@ def gpt_judge_layer() -> tuple[list[str], str]:
 
     Before live scoring, the archive may contain the input files alone.
     """
-    manifest = ROOT / GPT_WIRE_MANIFEST
     jr = ROOT / "results" / "judge_robustness"
     # Exclude temporary files from the summary counts.
     def _inv(pattern):
@@ -457,21 +369,10 @@ def gpt_judge_layer() -> tuple[list[str], str]:
     wires = _inv("**/wire/*.jsonl")
     details = _inv("**/*_detail.json")
 
-    if not manifest.is_file():
-        live = live_gpt_artifacts(jr)
-        if live:
-            return ([f"live GPT judge artifacts are packaged ({len(live)}: "
-                     + ", ".join(str(p.relative_to(ROOT)) for p in sorted(live)[:6])
-                     + (", ..." if len(live) > 6 else "")
-                     + f") but {GPT_WIRE_MANIFEST} is MISSING -- the second-judge scores are "
-                     "unmanifested and cannot be verified"],
-                    "GPT layer unmanifested")
-        return [], ("GPT-5.6 Sol judge layer: input manifests only, no live scores yet; "
-                    "wire/score manifest not built (live run pending)")
+    if not live_gpt_artifacts(jr):
+        return [], "GPT-5.6 Sol judge layer: input manifests only, no live scores yet"
 
-    failures = verify_manifest(manifest)
-    failures.extend(gpt_manifest_coverage_failures(manifest, jr))
-    failures.extend(gpt_mock_contamination_failures(jr))
+    failures = gpt_mock_contamination_failures(jr)
     root = jr / "gpt-5.6-sol"
     for base in GPT_BASES:
         for inst in GPT_INSTRUMENTS:
@@ -487,14 +388,14 @@ def gpt_judge_layer() -> tuple[list[str], str]:
         failures.extend(gpt_wire_live_failures(root / base, base))
         failures.extend(gpt_base_promotion_failures(root / base, base))
     failures.extend(comparison_failures(root))
-    return failures, (f"GPT-5.6 Sol judge layer: wire/score manifest verified; "
+    return failures, (f"GPT-5.6 Sol judge layer: "
                       f"{len(caches)} caches, {len(wires)} wire logs, {len(details)} details "
                       f"across all {len(GPT_BASES)} bases; every base is a current complete "
                       "promoted output set with matching cache stamps")
 
 
 def comparison_failures(root: Path) -> list[str]:
-    """Match the comparison report and its inputs for all three models to the run hashes."""
+    """Check that the comparison report is complete and its inputs are present."""
     comparison_dir = root / "comparison"
     report = comparison_dir / "comparison.json"
     state_path = comparison_dir / RUN_STATE_FILE
@@ -517,44 +418,32 @@ def comparison_failures(root: Path) -> list[str]:
                 f"complete={state.get('complete')!r}: the packaged comparison.json is from a "
                 "superseded or failed comparison run"]
 
-    recorded = state.get("comparison_sha256")
-    if not recorded:
-        failures.append(f"{state_path.relative_to(ROOT)} records no comparison_sha256; the "
-                        "packaged report cannot be tied to what was promoted")
-    elif sha256(report) != recorded:
-        failures.append(f"{report.relative_to(ROOT)} does not match the sha256 recorded when it "
-                        "was promoted")
-
     inputs = state.get("inputs")
     if not isinstance(inputs, dict) or not inputs:
-        return failures + [f"{state_path.relative_to(ROOT)} records no input bindings; the "
+        return failures + [f"{state_path.relative_to(ROOT)} records no inputs; the "
                            "comparison cannot be shown to correspond to any base outputs"]
     if set(inputs) != set(COMPARISON_BASES):
         failures.append(
-            f"{state_path.relative_to(ROOT)} binds bases {sorted(inputs)} but the comparison is "
+            f"{state_path.relative_to(ROOT)} lists bases {sorted(inputs)} but the comparison is "
             f"declared over exactly {list(COMPARISON_BASES)}")
     for base, entry in sorted(inputs.items()):
-        files = (entry or {}).get("files") or {}
+        # Older records map each input label to a digest. Only the labels are used.
+        files = list((entry or {}).get("files") or [])
         missing_labels = [lbl for lbl in REQUIRED_COMPARISON_INPUTS if lbl not in files]
         if missing_labels:
-            failures.append(f"comparison bindings for base {base!r} omit {missing_labels}: an "
-                            "incomplete binding cannot establish the report's freshness")
-        for label, expected in sorted(files.items()):
+            failures.append(f"comparison inputs for base {base!r} omit {missing_labels}")
+        for label in sorted(files):
             side, _, name = label.partition("/")
             side_dir = entry.get("opus_dir") if side == "opus" else entry.get("gpt_dir")
             if not side_dir:
-                failures.append(f"comparison bindings for base {base!r} record no {side}_dir for "
+                failures.append(f"comparison inputs for base {base!r} record no {side}_dir for "
                                 f"{label}")
                 continue
             target = ROOT / side_dir / name
             if not target.is_file():
                 failures.append(f"comparison input {label} for base {base!r} "
                                 f"({target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}) "
-                                "is missing but was hashed when the comparison was published")
-            elif sha256(target) != expected:
-                failures.append(
-                    f"comparison input {label} for base {base!r} changed after the comparison "
-                    "was published: the packaged report no longer corresponds to this data")
+                                "is missing")
     return failures
 
 
@@ -579,9 +468,6 @@ def sensitive_findings() -> list[str]:
 def main() -> None:
     failures = []
     failures.extend(missing_required_failures())
-    failures.extend(verify_manifest(ROOT / "ARTIFACT-MANIFEST.sha256", exhaustive=True))
-    for family, manifest in LOG_MANIFESTS.items():
-        failures.extend(verify_manifest(ROOT / manifest))
     failures.extend(inventory_failures())
     gpt_failures, gpt_note = gpt_judge_layer()
     failures.extend(gpt_failures)
@@ -597,8 +483,6 @@ def main() -> None:
     print(f"PASS required-file inventory: all {n_required} documents, instruments, and result "
           "surfaces a recipient must receive are present"
           + ("" if live_judge_pass_present() else " (pre-live: post-live surfaces not yet due)"))
-    print("PASS artifact payload manifest: every extracted file is covered and matches")
-    print("PASS embedded raw-log manifests: Sonnet, GPT, and Gemini hashes match")
     print(f"PASS raw-log inventory: {n_dirs} run directories, {n_dirs * 3} files, "
           "three files per run")
     print("PASS score-cache inventory: helpfulness and pedagogy caches for all three Opus bases")

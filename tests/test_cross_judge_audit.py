@@ -18,7 +18,6 @@ from analysis import judge as J
 from analysis import judge_pedagogy as JP
 from analysis import run_cross_judge_audit as R
 from artifact import verify_artifact as V
-from tools import build_gpt_judge_manifest as M
 from tools import build_submission_artifact as B
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -32,13 +31,7 @@ requires_transcripts = pytest.mark.skipif(
 @pytest.fixture
 def audit_root(tmp_path, monkeypatch):
     """Keep the judge's output, caches and run state separate from published results."""
-    inputs = [
-        CFG,
-        *R.PROTECTED_SOURCE_FILES,
-        *V.LOG_MANIFESTS.values(),
-        "results/confirmatory/metrics_summary.json",
-    ]
-    for name in inputs:
+    for name in (CFG, "results/confirmatory/metrics_summary.json"):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO_ROOT / name, target)
@@ -55,9 +48,7 @@ def archive_root(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(B, "RAW_FAMILIES", {})
     monkeypatch.setattr(V, "ROOT", tmp_path)
-    monkeypatch.setattr(M, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(M, "ROBUSTNESS_DIR", tmp_path / "results/judge_robustness")
-    for name in (*B.TOP_LEVEL, "ARTIFACT-MANIFEST.sha256"):
+    for name in B.TOP_LEVEL:
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.touch()
@@ -298,16 +289,16 @@ def test_provider_pin_reaches_the_request_and_the_contract(monkeypatch):
     assert R.PROVIDER_PIN["provider"]["order"] == ["openai"]
 
     cfg = R.load_judge_cfg(CFG)
-    base_hash = R._request_contract_sha256(cfg)
+    base_contract = R._request_contract(cfg)
     saved = R.PROVIDER_PIN
     try:
         R.PROVIDER_PIN = {"provider": {"order": ["azure"], "allow_fallbacks": False}}
-        assert R._request_contract_sha256(cfg) != base_hash
+        assert R._request_contract(cfg) != base_contract
         R.PROVIDER_PIN = {"provider": {"order": ["openai"], "allow_fallbacks": True}}
-        assert R._request_contract_sha256(cfg) != base_hash
+        assert R._request_contract(cfg) != base_contract
     finally:
         R.PROVIDER_PIN = saved
-    assert R._request_contract_sha256(cfg) == base_hash
+    assert R._request_contract(cfg) == base_contract
 
 
 def test_stamp_records_the_configured_provider():
@@ -689,10 +680,8 @@ def test_scoring_plan_and_preflight(audit_root):
     loaded = R._load_sessions("results/confirmatory")
     units = R._planned_units(loaded)
     assert R.assert_plan_matches(loaded, base_out, units, ["helpfulness", "pedagogy"], 3, require=True) is None
-    tampered = [dict(u) for u in units]
-    tampered[0]["dialogue_sha256"] = "0" * 64
     with pytest.raises(SystemExit):
-        R.assert_plan_matches(loaded, base_out, tampered, ["helpfulness", "pedagogy"], 3, require=True)
+        R.assert_plan_matches(loaded, base_out, units[1:], ["helpfulness", "pedagogy"], 3, require=True)
     with pytest.raises(SystemExit):
         R.assert_plan_matches(loaded, base_out, units, ["helpfulness"], 3, require=True)
 
@@ -741,7 +730,7 @@ def test_scoring_plan_and_preflight(audit_root):
         "response_model_consistent": True,
         "returned_model": ["gpt-5.5"],
         "served_provider": "OpenAI",
-        "request_contract_sha256": R._request_contract_sha256(cfg),
+        "request_contract": R._request_contract(cfg),
         "preflight_freeze_commit": R._commit_of(R.PLAN_FREEZE_TAG),
         "openai_sdk_version": _openai.__version__,
     }
@@ -761,8 +750,8 @@ def test_scoring_plan_and_preflight(audit_root):
     assert not authorizes(dict(good, provider="openai"))
     assert not authorizes(dict(good, endpoint="https://api.openai.com/v1"))
 
-    assert not authorizes(dict(good, request_contract_sha256="0" * 64))
-    assert not authorizes({k: v for k, v in good.items() if k != "request_contract_sha256"})
+    assert not authorizes(dict(good, request_contract=dict(good["request_contract"], reasoning_effort="high")))
+    assert not authorizes({k: v for k, v in good.items() if k != "request_contract"})
     assert not authorizes(dict(good, preflight_freeze_commit="deadbeef" * 5))
     assert not authorizes(dict(good, openai_sdk_version="0.0.1-not-installed"))
 
@@ -801,7 +790,7 @@ def test_plan_freeze_binding(tmp_path, monkeypatch):
         R.CANONICAL_SOURCE["sonnet"] == "results/confirmatory"
         and R.REQUIRED_REPS == 3
         and both == ["helpfulness", "pedagogy"]
-        and set(R.FROZEN_PLAN_FILES) == {"plan.json", "input_manifest.jsonl", "protected-primary.sha256"}
+        and set(R.FROZEN_PLAN_FILES) == {"plan.json", "input_manifest.jsonl"}
     )
 
     def frozen_ok(**kw):
@@ -984,23 +973,23 @@ def test_live_preflight_requires_frozen_plan(audit_root):
         assert (out / "resolved_config.json").is_file()
 
     cfg = R.load_judge_cfg(CFG)
-    base_hash = R._request_contract_sha256(cfg)
-    assert base_hash == R._request_contract_sha256(cfg)
+    base_contract = R._request_contract(cfg)
+    assert base_contract == R._request_contract(cfg)
     import copy
 
     for field, value in (("model", "gpt-5.6"), ("reasoning_effort", "high"), ("max_tokens", 4096)):
         mutated = copy.deepcopy(cfg)
         mutated["roles"]["judge"][field] = value
-        assert R._request_contract_sha256(mutated) != base_hash, field
+        assert R._request_contract(mutated) != base_contract, field
     mutated = copy.deepcopy(cfg)
     mutated["providers"]["openrouter"]["base_url"] = "https://example.invalid/v1"
-    assert R._request_contract_sha256(mutated) != base_hash
+    assert R._request_contract(mutated) != base_contract
 
     renamed = copy.deepcopy(cfg)
     renamed["provider"] = "someprovider"
     renamed["roles"]["judge"]["provider"] = "someprovider"
     renamed["providers"]["someprovider"] = renamed["providers"].pop("openrouter")
-    assert R._request_contract_sha256(renamed) != base_hash
+    assert R._request_contract(renamed) != base_contract
 
 
 def test_preflight_response_validation(audit_root):
@@ -1340,7 +1329,6 @@ def test_cached_ratings_are_counted_in_backend_provenance():
     cache = {
         ck: {
             "scores": {"overall": 4},
-            "dialogue_sha256": "h",
             "meta": meta("fp_A", "OpenAI"),
             "base": "s",
             "run_id": "r1",
@@ -1510,7 +1498,7 @@ def test_paid_ratings_persist_after_scoring_error():
     with tempfile.TemporaryDirectory() as td:
         cache_path = Path(td) / "cache" / "helpfulness_cache.json"
         stamp = {"instrument": "helpfulness", "backend": "live"}
-        paid = {ck: {"scores": {"overall": 4}, "meta": {"system_fingerprint": "fp_A"}, "dialogue_sha256": "h"}}
+        paid = {ck: {"scores": {"overall": 4}, "meta": {"system_fingerprint": "fp_A"}}}
         with (
             patch.object(R, "_score_runs", side_effect=TypeError("scoring error")),
             pytest.raises(TypeError, match="scoring error"),
@@ -1797,7 +1785,7 @@ def test_degraded_responses_are_not_valid_ratings():
 
 
 @requires_transcripts
-def test_plan_identity_covers_condition_replicate_and_source_logs(audit_root):
+def test_plan_identity_covers_condition_and_replicate(audit_root):
     loaded = R._load_sessions("results/confirmatory")
     units = R._planned_units(loaded)
     base_out = audit_root / "results/judge_robustness/gpt-5.6-sol/_t_ident/sonnet"
@@ -1833,11 +1821,6 @@ def test_plan_identity_covers_condition_replicate_and_source_logs(audit_root):
             return False
 
     assert matches(units)
-    assert all(
-        json.loads(ln)["source_log_sha256"]
-        for ln in (base_out / "input_manifest.jsonl").read_text().splitlines()
-        if ln.strip()
-    )
 
     relabelled = [dict(u) for u in units]
     relabelled[0]["condition"] = "ped" if relabelled[0]["condition"] == "conv" else "conv"
@@ -1855,18 +1838,6 @@ def test_plan_identity_covers_condition_replicate_and_source_logs(audit_root):
         manifest_path.write_text("\n".join(json.dumps(mutate(dict(r))) for r in records) + "\n")
 
     try:
-        target_run = records[0]["run_id"]
-        rewrite(
-            lambda r: {
-                **r,
-                "source_log_sha256": ("0" * 64 if r["run_id"] == target_run else r["source_log_sha256"]),
-            }
-        )
-        assert not matches(units)
-
-        rewrite(lambda r: {k: v for k, v in r.items() if k != "source_log_sha256"})
-        assert not matches(units)
-
         rewrite(lambda r: {**r, "base": "gemini"})
         assert not matches(units)
     finally:
@@ -1935,7 +1906,7 @@ def test_concurrent_runs_for_one_base_are_refused(audit_root):
 
 
 @requires_transcripts
-def test_temporary_files_excluded_from_manifest(audit_root):
+def test_temporary_files_excluded_from_archive(audit_root):
     real = audit_root / "results/judge_robustness/gpt-5.6-sol/_t_staging/sonnet"
     real.mkdir(parents=True)
 
@@ -1945,9 +1916,8 @@ def test_temporary_files_excluded_from_manifest(audit_root):
     for name in ("per_turn.csv", "provenance.json", "helpfulness_detail.json"):
         (orphan / name).write_text("{}")
 
-    for builder, accept in ((B, B.acceptable), (M, M._acceptable)):
-        with patch.object(builder, "REPO_ROOT", audit_root):
-            assert not any(accept(p) for p in orphan.iterdir())
+    with patch.object(B, "REPO_ROOT", audit_root):
+        assert not any(B.acceptable(p) for p in orphan.iterdir())
 
     removed = R.clear_staging(real)
     assert removed == [orphan.name] and not orphan.exists()
@@ -1963,11 +1933,7 @@ def test_temporary_files_excluded_from_manifest(audit_root):
 
 def test_judge_record_classification(tmp_path):
 
-    def both(jr):
-        """Builder and verifier must classify every tree identically."""
-        b, v = B.live_gpt_artifacts(jr), V.live_gpt_artifacts(jr)
-        assert sorted(map(str, b)) == sorted(map(str, v))
-        return b
+    both = V.live_gpt_artifacts
 
     def tree(build):
         """Create an isolated directory for each scoring scenario."""
@@ -2005,7 +1971,7 @@ def test_judge_record_classification(tmp_path):
     def prelive(d):
         b = d / "gpt-5.6-sol" / "sonnet"
         b.mkdir(parents=True)
-        for n in ("plan.json", "input_manifest.jsonl", "protected-primary.sha256"):
+        for n in ("plan.json", "input_manifest.jsonl"):
             (b / n).write_text("{}" if n.endswith(".json") else "x\n")
 
     assert both(tree(prelive)) == []
@@ -2187,15 +2153,13 @@ def test_judge_record_classification(tmp_path):
     assert both(d) == []
 
 
-def test_archive_without_manifest(archive_root):
+def test_archive_with_live_and_mock_records(archive_root):
     base = archive_root / R.CANONICAL_OUT["sonnet"]
     base.mkdir(parents=True)
     detail = base / "helpfulness_detail.json"
     detail.write_text(json.dumps({"backend": "live"}))
-    with pytest.raises(SystemExit, match="live GPT judge artifact"):
-        B.collect_payload()
-    failures, _ = V.gpt_judge_layer()
-    assert any("unmanifested" in failure for failure in failures)
+    assert detail in B.collect_payload()
+    assert V.gpt_judge_layer()[0] != []
 
     R._flush_cache(
         base / "cache/helpfulness_cache.json", {"instrument": "helpfulness", "backend": "mock"}, {"u1": {}}
@@ -2212,12 +2176,12 @@ def test_mock_preflight_leaves_no_live_evidence(audit_root, monkeypatch):
     )
     R.main()
     assert not list((preflight / "wire").glob("*"))
-    assert B.live_gpt_artifacts(preflight.parent) == []
+    assert V.live_gpt_artifacts(preflight.parent) == []
     path = preflight / "resolved_config.json"
     config = json.loads(path.read_text())
     config["backend"] = "live"
     path.write_text(json.dumps(config))
-    assert B.live_gpt_artifacts(preflight.parent)
+    assert V.live_gpt_artifacts(preflight.parent)
 
 
 def test_artifact_verifier_requires_promoted_outputs(archive_root):
@@ -2322,41 +2286,15 @@ def test_artifact_verifier_requires_promoted_outputs(archive_root):
     assert V.gpt_base_promotion_failures(base_dir, "sonnet") != []
 
 
-def test_manifest_validation(archive_root):
+def test_live_wire_and_promotion_checks(archive_root):
     fixture = archive_root / "results/judge_robustness/gpt-5.6-sol/_t_chain"
-    td = archive_root
 
     base = fixture / "sonnet"
     (base / "wire").mkdir(parents=True)
     (base / "wire" / "helpfulness.jsonl").write_text(
         json.dumps({"instrument": "helpfulness", "backend": "mock"}) + "\n"
     )
-    (base / "helpfulness_detail.json").write_text(
-        json.dumps({"backend": "mock", "score_source": "MOCK synthetic -- DO NOT REPORT"})
-    )
-
-    try:
-        M.build(td / "manifest.sha256")
-        refusal = ""
-    except SystemExit as e:
-        refusal = str(e)
-    assert "_t_chain/sonnet" in refusal
-
-    assert not (td / "manifest.sha256").exists()
-
     (base / "helpfulness_detail.json").write_text(json.dumps({"backend": "live"}))
-    (base / "wire" / "helpfulness.jsonl").write_bytes(
-        b'{"backend": "mo\n{"instrument": "helpfulness", "backend": "mock"}\n'
-    )
-    try:
-        M.build(td / "manifest.sha256")
-        refusal = ""
-    except SystemExit as e:
-        refusal = str(e)
-    assert "_t_chain/sonnet" in refusal
-    (base / "wire" / "helpfulness.jsonl").write_text(
-        json.dumps({"instrument": "helpfulness", "backend": "mock"}) + "\n"
-    )
 
     stamps = {i: {"instrument": i, "backend": "mock"} for i in ("helpfulness", "pedagogy")}
     (base / "run_state.json").write_text(
@@ -2383,32 +2321,6 @@ def test_manifest_validation(archive_root):
     (base / "wire" / "helpfulness.jsonl").write_bytes(b"\xff\xfe\x00garbage")
     assert V.gpt_wire_live_failures(base, "sonnet") != []
 
-    pinned = [base / "helpfulness_detail.json", base / "run_state.json"]
-    lines = [f"{V.sha256(p)}  {p.relative_to(archive_root).as_posix()}" for p in pinned]
-    (td / "cov.sha256").write_text("\n".join(lines) + "\n")
-    cov = V.gpt_manifest_coverage_failures(td / "cov.sha256", fixture)
-    assert any("unmanifested" in f for f in cov)
-    all_files = sorted(p for p in fixture.rglob("*") if p.is_file())
-    (td / "cov2.sha256").write_text(
-        "\n".join(f"{V.sha256(p)}  {p.relative_to(archive_root).as_posix()}" for p in all_files) + "\n"
-    )
-    assert V.gpt_manifest_coverage_failures(td / "cov2.sha256", fixture) == []
-
-    good = (td / "cov2.sha256").read_text()
-    (fixture / "sonnet" / "tmp.leftover.json").write_text("{}")
-    (td / "cov3.sha256").write_text(
-        good
-        + "0" * 64
-        + f"  {(fixture / 'sonnet' / 'tmp.leftover.json').relative_to(archive_root).as_posix()}\n"
-    )
-    assert any("transient/excluded" in f for f in V.gpt_manifest_coverage_failures(td / "cov3.sha256", fixture))
-    (fixture / "sonnet" / "tmp.leftover.json").unlink()
-    (td / "cov4.sha256").write_text(good + "0" * 64 + "  results/judge_robustness/../LICENSE\n")
-    assert any("'..'" in f for f in V.gpt_manifest_coverage_failures(td / "cov4.sha256", fixture))
-    first = good.splitlines()[0]
-    (td / "cov5.sha256").write_text(good + first + "\n")
-    assert any("duplicate" in f for f in V.gpt_manifest_coverage_failures(td / "cov5.sha256", fixture))
-
     clean = archive_root / "external" / "jr"
     (clean / "gpt-5.6-sol" / "sonnet").mkdir(parents=True)
     (clean / "gpt-5.6-sol" / "sonnet" / "helpfulness_detail.json").write_text(json.dumps({"backend": "live"}))
@@ -2419,43 +2331,18 @@ def test_manifest_validation(archive_root):
     assert any("backend='mock'" in f for f in V.gpt_mock_contamination_failures(clean))
     shutil.rmtree(clean.parent, ignore_errors=True)
 
-    assert B.verify_wire_manifest(td / "cov2.sha256", all_files) == []
-    (base / "run_state.json").write_text(json.dumps({"state": "complete", "complete": True, "edited": True}))
-    stale = B.verify_wire_manifest(td / "cov2.sha256", all_files)
-    assert any("does not match" in s for s in stale)
-    (base / "unpinned_late_file.json").write_text(json.dumps({"backend": "live"}))
-    stale = B.verify_wire_manifest(td / "cov2.sha256", sorted(p for p in fixture.rglob("*") if p.is_file()))
-    assert any("not pinned" in s for s in stale)
-    (base / "unpinned_late_file.json").unlink()
 
-    (td / "cov6.sha256").write_text(good + "0" * 64 + "  LICENSE\n")
-    assert any(
-        "outside results/judge_robustness" in s for s in B.verify_wire_manifest(td / "cov6.sha256", all_files)
-    )
-    first = good.splitlines()[0]
-    (td / "cov7.sha256").write_text(good + first + "\n")
-    assert any("duplicate" in s for s in B.verify_wire_manifest(td / "cov7.sha256", all_files))
+def test_mock_contamination_in_the_live_layer(archive_root):
+    live = archive_root / R.CANONICAL_OUT["sonnet"] / "helpfulness_detail.json"
+    live.parent.mkdir(parents=True)
+    live.write_text(json.dumps({"backend": "live"}))
+    assert live in B.collect_payload()
 
-
-def test_stale_manifest_and_mock_contamination(archive_root):
-    pinned = archive_root / R.CANONICAL_OUT["sonnet"] / "plan.json"
-    pinned.parent.mkdir(parents=True)
-    pinned.write_text("{}")
-    manifest = archive_root / V.GPT_WIRE_MANIFEST
-    manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text("0" * 64 + f"  {pinned.relative_to(archive_root).as_posix()}\n")
-    with pytest.raises(SystemExit, match="stale or incomplete"):
-        B.collect_payload()
-
-    mock = pinned.parent / "helpfulness_detail.json"
+    mock = archive_root / R.CANONICAL_OUT["gpt"] / "helpfulness_detail.json"
+    mock.parent.mkdir(parents=True)
     mock.write_text(json.dumps({"backend": "mock"}))
     failures, _ = V.gpt_judge_layer()
     assert any("backend='mock'" in f for f in failures)
-    assert any("unmanifested" in f for f in failures)
-
-    mock.unlink()
-    M.build(manifest)
-    assert pinned in B.collect_payload()
 
 
 def test_archived_study_documents():
@@ -2476,7 +2363,7 @@ def test_required_artifact_inventory_is_satisfiable():
     ):
         pytest.skip("Requires the archived second-judge wire logs and rating caches.")
     payload = {p.relative_to(REPO_ROOT).as_posix() for p in B.collect_payload()}
-    required = set(V.REQUIRED_ARTIFACT_PATHS) - {"ARTIFACT-MANIFEST.sha256"}
+    required = set(V.REQUIRED_ARTIFACT_PATHS)
     if V.live_judge_pass_present(REPO_ROOT):
         required.update(V.REQUIRED_AFTER_LIVE_JUDGE_PASS)
     assert required <= payload
@@ -2494,7 +2381,7 @@ def test_missing_amendment_fails_verification(tmp_path, monkeypatch):
     assert len(failures) == 1 and "openrouter-2026-07-20" in failures[0]
 
 
-def test_namespace_refusal_and_protected_hashes():
+def test_namespace_refusal():
     for canonical in (
         "results/confirmatory",
         "results/confirmatory_gpt",
@@ -2505,12 +2392,3 @@ def test_namespace_refusal_and_protected_hashes():
         with pytest.raises(SystemExit):
             R._enforce_namespace(REPO_ROOT / canonical)
     R._enforce_namespace(REPO_ROOT / "results/judge_robustness/gpt-5.6-sol/x")
-
-    with tempfile.TemporaryDirectory() as td:
-        hp = Path(td) / "protected.sha256"
-        R.write_protected_hashes(hp)
-        assert R.verify_protected_hashes(hp) == []
-        lines = hp.read_text().splitlines()
-        lines[0] = "0" * 64 + "  " + lines[0].split(None, 1)[1]
-        hp.write_text("\n".join(lines) + "\n")
-        assert R.verify_protected_hashes(hp) != []
